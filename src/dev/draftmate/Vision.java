@@ -139,7 +139,21 @@ final class Vision {
             int d = distance(norm(t.s), me);
             if (d < bd) { bd = d; out.me = ids[(int) c[0]]; }
         }
+        if (out.me == 0) out.me = coloured(px, w, h, foesOnTop ? low : top);
         return true;
+    }
+    /** The game prints the user's own name in green and the others in white. A badge behind it often makes it unreadable, the colour stays. */
+    private int coloured(int[] px, int w, int h, List<float[]> team) {
+        int best = 0, most = 0, second = 0;
+        for (float[] c : team) {
+            int n = 0, y1 = Math.min(h, (int) (c[2] + h * .047f)), x1 = Math.min(w, (int) (c[1] + h * .12f));
+            for (int y = (int) (c[2] + h * .022f); y < y1; y++) for (int x = Math.max(0, (int) (c[1] - h * .05f)); x < x1; x++) {
+                int p = px[y * w + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                if (g > 150 && g > r + 30 && g > b + 14 && r > 60 && b > 70) n++;
+            }
+            if (n > most) { second = most; most = n; best = ids[(int) c[0]]; } else if (n > second) second = n;
+        }
+        return most > h * h * .00005f && most > 3 * second ? best : 0;
     }
     /** Share of red among the red and blue pixels in the bar along the bottom of a row of cards. */
     private static float red(int[] px, int w, int h, List<float[]> row) {

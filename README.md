@@ -32,7 +32,7 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 - Checked on a screen recording from a real phone (December 2026, match against bots): the loading screen gives all ten heroes in every tested frame, the draft gives the user's own hero, and menus, shop and match give nothing.
 - Either team can be on top of the loading screen; the red and blue bars tell them apart. Checked on two real screens, one of each kind.
 - The Start tab shows what the last look saw, how long it took, or what went wrong.
-- The user's player name is remembered on the phone to find the own hero on the loading screen.
+- The own hero on the loading screen is found by the green player name (21 of 22 real frames; it looks again when it misses), or by the player name read in the draft, which stays on the phone.
 - Enemy picks in a draft could not be checked on a real recording yet, because that mode hides them. Test: the portraits of all 134 heroes, normal and mirrored, placed in the empty enemy slots of the real draft screen: 251 of 268 found, no wrong hero.
 - Simulated loading screens: 299 of 300 heroes read, no wrong hero. 20 real end-of-match screens: nothing detected, as it should be.
 - Skins can hide a hero during the draft. Names need Latin letters (for example English, Indonesian, Spanish).

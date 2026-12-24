@@ -46,6 +46,7 @@ final class Detector {
     private int width, height, density;
     private volatile boolean closed;
     private long pausedUntil;
+    private int again;
     private String previous = "", reported = "";
     private int[] pending; // last frame, kept while a guess waits for its second look
     private int pw, ph;
@@ -150,7 +151,7 @@ final class Detector {
         long t = System.nanoTime();
         Vision.Result r = vision.scan(px, w, h);
         looks++;
-        tell((r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies")
+        tell((r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies, own hero " + (r.me == 0 ? "not found" : "found"))
             + ". Look " + looks + ", " + (System.nanoTime() - t) / 1000000 + " ms, " + w + "x" + h);
         if (r.phase == Vision.DRAFT && !r.nick.equals(vision.nick)) Data.prefs(c).edit().putString("nick", r.nick).apply(); // stays on the phone
         if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
@@ -160,7 +161,9 @@ final class Detector {
         if (!sure && !now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
         previous = now;
         final int n = r.count(r.foes); final boolean confirmed = sure;
-        if (sure && n + r.count(r.allies) == 10) pausedUntil = System.currentTimeMillis() + PAUSE_IN_MATCH;
+        // All ten known. Without the user's own hero look a few more times before resting.
+        if (!sure) again = 0;
+        if (sure && n + r.count(r.allies) == 10 && (r.me != 0 || ++again >= 8)) pausedUntil = System.currentTimeMillis() + PAUSE_IN_MATCH;
         if (now.equals(reported)) return;
         reported = now;
         final String json = new JSONObject(now).put("seq", ++seq).toString();
