@@ -1,0 +1,178 @@
+package dev.draftmate;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Watches the shared screen and reports heroes. Pictures stay in memory: nothing is saved or sent. */
+final class Detector {
+    interface Host { boolean mayLook(); void found(String json, int foes, boolean confirmed); void ended(); }
+
+    static volatile String last = "{\"seq\":0}";
+    static volatile boolean active;
+    private static final long PAUSE_IN_MATCH = 5 * 60_000L, IDLE = 2000;
+
+    private final Context c;
+    private final Host host;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final HandlerThread thread = new HandlerThread("detector", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+    private final Handler work;
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private ImageReader reader;
+    private Vision vision;
+    private int width, height, density;
+    private volatile boolean closed;
+    private long pausedUntil;
+    private String previous = "", reported = "";
+    private int[] pending; // last frame, kept while a guess waits for its second look
+    private int pw, ph;
+    private boolean looking;
+    private static long seq = System.currentTimeMillis();
+
+    Detector(Context c, Host host) { this.c = c; this.host = host; thread.start(); work = new Handler(thread.getLooper()); }
+
+    /** Main thread, after the service has become a media projection foreground service. */
+    void start(int code, Intent consent, Point screen, int dpi) {
+        projection = ((MediaProjectionManager) c.getSystemService(Context.MEDIA_PROJECTION_SERVICE)).getMediaProjection(code, consent);
+        if (projection == null) throw new IllegalStateException("no projection");
+        projection.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() { if (!closed) host.ended(); }
+        }, main);
+        density = dpi;
+        size(screen);
+        display = projection.createVirtualDisplay("DraftMate", width, height, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
+        active = true;
+        work.post(tick);
+    }
+    private void size(Point s) {
+        float k = Math.min(1f, 1600f / Math.max(s.x, s.y));
+        width = Math.round(s.x * k) & ~1; height = Math.round(s.y * k) & ~1;
+        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+    }
+    void resize(final Point s) {
+        work.post(new Runnable() { @Override public void run() {
+            if (closed || display == null) return;
+            ImageReader old = reader;
+            size(s);
+            display.resize(width, height, density);
+            display.setSurface(reader.getSurface());
+            old.close();
+        } });
+    }
+    void lookNow() { work.post(new Runnable() { @Override public void run() { pausedUntil = 0; previous = ""; reported = ""; work.removeCallbacks(tick); tick.run(); } }); }
+
+    void close() {
+        if (closed) return;
+        closed = true; active = false;
+        if (projection != null) projection.stop();
+        work.removeCallbacksAndMessages(null);
+        work.post(new Runnable() { @Override public void run() {
+            if (display != null) display.release();
+            if (reader != null) reader.close();
+            if (vision != null) vision.close();
+            thread.quitSafely();
+        } });
+    }
+
+    private final Runnable tick = new Runnable() { @Override public void run() {
+        if (closed) return;
+        long t = System.currentTimeMillis();
+        boolean may = t >= pausedUntil && host.mayLook();
+        if (!may || !looking) { // throw away frames from before, they may show our own panel
+            looking = may; pending = null;
+            try (Image old = reader.acquireLatestImage()) { /* discard */ } catch (RuntimeException e) { /* reader is being replaced */ }
+            work.postDelayed(this, may ? 500 : IDLE);
+            return;
+        }
+        try { look(); }
+        catch (UnsatisfiedLinkError | NoClassDefFoundError e) { Log.w("DraftMate", "unsupported phone", e); Data.prefs(c).edit().putBoolean("autoDetect", false).apply(); main.post(new Runnable() { @Override public void run() { host.ended(); } }); return; }
+        catch (Throwable e) { Log.w("DraftMate", "scan failed", e); }
+        // Rest at least as long as the scan took, so slow phones keep half their time for the game.
+        if (!closed) work.postDelayed(this, Math.max(IDLE, System.currentTimeMillis() - t));
+    } };
+
+    private void look() throws Exception {
+        int w, h; int[] px;
+        try (Image im = reader.acquireLatestImage()) {
+            if (im == null) { // screen unchanged
+                if (pending == null) return;
+                w = pw; h = ph; px = pending;
+            } else {
+            w = im.getWidth(); h = im.getHeight();
+            if (w <= h) return;
+            Image.Plane p = im.getPlanes()[0];
+            ByteBuffer b = p.getBuffer(); int row = p.getRowStride(), pix = p.getPixelStride();
+            px = new int[w * h]; byte[] line = new byte[w * pix];
+            for (int y = 0; y < h; y++) {
+                b.position(y * row); b.get(line, 0, line.length);
+                for (int x = 0; x < w; x++) { int i = x * pix; px[y * w + x] = 0xff000000 | (line[i] & 255) << 16 | (line[i + 1] & 255) << 8 | line[i + 2] & 255; }
+            }
+            }
+        }
+        pending = null;
+        if (vision == null) vision = load(c);
+        Vision.Result r = vision.scan(px, w, h);
+        if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
+        boolean sure = r.phase == Vision.LOADING;
+        String now = new JSONObject().put("phase", sure ? "loading" : "draft").put("allies", list(r.allies)).put("foes", list(r.foes)).toString();
+        // A draft guess must repeat in two scans in a row before it counts.
+        if (!sure && !now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
+        previous = now;
+        final int n = r.count(r.foes); final boolean confirmed = sure;
+        if (sure && n + r.count(r.allies) == 10) pausedUntil = System.currentTimeMillis() + PAUSE_IN_MATCH;
+        if (now.equals(reported)) return;
+        reported = now;
+        final String json = new JSONObject(now).put("seq", ++seq).toString();
+        last = json;
+        main.post(new Runnable() { @Override public void run() { if (!closed) host.found(json, n, confirmed); } });
+    }
+    private static JSONArray list(int[] a) { JSONArray j = new JSONArray(); for (int x : a) if (x != 0) j.put(x); return j; }
+
+    private static Vision load(Context c) throws Exception {
+        String[] id = new String(bytes(c, "ids.txt"), "UTF-8").trim().split("\\s+");
+        int[] ids = new int[id.length]; String[] names = new String[id.length];
+        JSONArray heroes = new JSONObject(Data.read(c, "heroes")).getJSONArray("heroes");
+        for (int i = 0; i < id.length; i++) {
+            ids[i] = Integer.parseInt(id[i]); names[i] = "";
+            for (int k = 0; k < heroes.length(); k++) if (heroes.getJSONObject(k).getInt("id") == ids[i]) names[i] = heroes.getJSONObject(k).getString("name");
+        }
+        // Heroes released after this build have no portrait here, but the loading screen still names them.
+        java.util.LinkedHashMap<Integer, String> extra = new java.util.LinkedHashMap<Integer, String>();
+        for (int k = 0; k < heroes.length(); k++) extra.put(heroes.getJSONObject(k).getInt("id"), heroes.getJSONObject(k).getString("name"));
+        for (int i : ids) extra.remove(i);
+        int n = ids.length; ids = java.util.Arrays.copyOf(ids, n + extra.size()); names = java.util.Arrays.copyOf(names, n + extra.size());
+        for (java.util.Map.Entry<Integer, String> e : extra.entrySet()) { ids[n] = e.getKey(); names[n++] = e.getValue(); }
+        byte[] jpg = bytes(c, "heroes.jpg");
+        BitmapFactory.Options o = new BitmapFactory.Options(); o.inScaled = false; o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap b = BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+        int[] sheet = new int[b.getWidth() * b.getHeight()];
+        b.getPixels(sheet, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight()); b.recycle();
+        return new Vision(bytes(c, "det.onnx"), bytes(c, "rec.onnx"), new String(bytes(c, "chars.txt"), "UTF-8"), ids, names, sheet);
+    }
+    private static byte[] bytes(Context c, String name) throws Exception {
+        try (InputStream in = c.getAssets().open("vision/" + name)) {
+            ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            return o.toByteArray();
+        }
+    }
+}

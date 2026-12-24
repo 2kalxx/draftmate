@@ -1,0 +1,9 @@
+<resources>
+    <string name="app">DraftMate</string>
+    <color name="bg">#10151c</color>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+</resources>
