@@ -32,8 +32,10 @@
     S.seq = d.seq;
     const ok = a => a.filter(i => E.byId.has(i)), foes = ok(d.foes), team = ok(d.allies);
     if (d.phase === 'loading') {
+      if (S.sure && foes.length > 2 && foes.filter(i => S.foe.includes(i)).length < 3) { S.match++; S.ban = []; S.foe = []; S.ally = []; } // another match whose draft was not seen
       S.foe = [...foes, ...S.foe.filter(i => !foes.includes(i) && !team.includes(i))].slice(0, foes.length >= 5 ? foes.length : 5);
-      if (team.length === 5 && !team.includes(S.me)) S.me = 0;
+      if (ok([d.me]).length) { if (S.me !== d.me) { S.me = d.me; const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; } }
+      else if (team.length === 5 && !team.includes(S.me)) S.me = 0;
       S.ally = (team.length ? team : S.ally).filter(i => i !== S.me);
       S.guess = []; S.no = []; S.sure = true; S.meNew = false;
     } else {
@@ -160,7 +162,7 @@
         step(st.overlay, 'Show over other apps', 'Needed for the floating button. If Android blocks it: App info, menu, Allow restricted settings.', 'Allow', () => N.askOverlay()),
         step(st.usage, 'Start with Mobile Legends', 'Lets DraftMate see which app is open, so it appears by itself when the game starts and hides when you leave.', 'Allow', () => N.askUsage()),
         step(st.battery, 'Keep running in the background', 'Stops Android from closing DraftMate to save battery.', 'Allow', () => N.askBattery()),
-        el('div', 'step', el('div', '', el('b', '', 'Detect picks when the game starts'), el('small', '', 'Android asks to share the screen each time the game starts. Tap yes and choose the whole screen. Pictures stay on your phone.' + (st.detect ? ' Detecting now.' : ''))),
+        el('div', 'step', el('div', '', el('b', '', 'Detect picks when the game starts'), el('small', '', 'Android asks to share the screen each time the game starts. Tap yes and choose the whole screen. Pictures stay on your phone.' + (st.look ? ` Last look: ${st.look}.` : ''))),
           btn(st.autoDetect ? 'pri' : 'act', () => { N.toggleDetect(); render(); }, st.autoDetect ? 'On' : 'Off')),
         el('div', 'step', el('div', '', el('b', '', 'Background helper'), el('small', '', st.running ? 'Running. It waits for Mobile Legends and also starts after a reboot.' : 'Stopped. Start it once and it stays on.')),
           btn(st.running ? 'act' : 'pri', () => { st.running ? N.stop() : N.start(); setTimeout(render, 500); }, st.running ? 'Stop' : 'Start')),

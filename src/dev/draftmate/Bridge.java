@@ -45,7 +45,7 @@ final class Bridge {
     static void startService(Context c) { c.startForegroundService(new Intent(c, OverlayService.class)); }
 
     @JavascriptInterface public String status() {
-        return "{\"overlay\":" + Settings.canDrawOverlays(c) + ",\"usage\":" + usage(c) + ",\"running\":" + OverlayService.running + ",\"detect\":" + Detector.active + ",\"bar\":" + ItemBar.enabled(c) + ",\"autoDetect\":" + OverlayService.autoDetect(c) + ",\"battery\":" + battery() + ",\"install\":" + Updater.mayInstall(c) + ",\"auto\":" + Updater.auto(c) + ",\"version\":\"" + Updater.self(c).versionName + "\"}";
+        return "{\"overlay\":" + Settings.canDrawOverlays(c) + ",\"usage\":" + usage(c) + ",\"running\":" + OverlayService.running + ",\"look\":" + org.json.JSONObject.quote(Detector.info) + ",\"detect\":" + Detector.active + ",\"bar\":" + ItemBar.enabled(c) + ",\"autoDetect\":" + OverlayService.autoDetect(c) + ",\"battery\":" + battery() + ",\"install\":" + Updater.mayInstall(c) + ",\"auto\":" + Updater.auto(c) + ",\"version\":\"" + Updater.self(c).versionName + "\"}";
     }
     @JavascriptInterface public String data(String name) {
         try { return Data.read(c, name); } catch (Exception e) { return ""; }

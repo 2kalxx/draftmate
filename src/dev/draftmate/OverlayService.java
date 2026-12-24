@@ -170,8 +170,10 @@ public final class OverlayService extends Service implements Detector.Host {
 
     /** The button shows how many enemies are known: yellow = guessed from portraits, green = confirmed by name. */
     @Override public void found(String json, int foes, boolean confirmed) {
+        if (foes == 0 && !confirmed) mark("DM", true); else {
         bubble.setText(foes + "/5");
         ((GradientDrawable) bubble.getBackground()).setColor(confirmed ? 0xf05ad19a : 0xf0ffc14d);
+        }
         // Recalculate in the hidden page so the item bar is right without opening the panel.
         if (panel == null) makePanel(); else panel.evaluateJavascript("window.dmRefresh&&dmRefresh()", null);
     }

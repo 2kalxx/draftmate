@@ -17,7 +17,8 @@ final class Vision {
     static final class Result {
         int phase = NONE;
         final int[] allies = new int[5], foes = new int[5];
-        int me; // the user's own hero, when the draft shows it
+        int me; // the user's own hero, when known
+        String nick = ""; // the user's player name, read in the draft
         int count(int[] a) { int n = 0; for (int x : a) if (x != 0) n++; return n; }
     }
     static final class Text {
@@ -50,16 +51,15 @@ final class Vision {
     Result scan(int[] px, int w, int h) throws Exception {
         Result r = new Result();
         if (w < h * 1.3) return r; // the game is always landscape
-        List<Text> texts = read(px, w, h);
-        if (loading(texts, w, h, r)) { r.phase = LOADING; return r; }
+        if (loading(names(px, w, h), px, w, h, r)) { r.phase = LOADING; return r; }
+        // Comparing portraits is slow. The user's yellow name says cheaply whether this is a draft at all.
+        int own = ownSlot(px, w, h);
+        if (own < 0 || (r.nick = nick(px, w, h, own)) == null) return r;
         portraits.match(px, w, h, true, r.foes, ids);
         portraits.match(px, w, h, false, r.allies, ids);
         dedupe(r);
-        int own = ownSlot(px, w, h);
-        if (own >= 0) r.me = r.allies[own];
-        // One lone hero may be any picture in the menus or the shop. It only counts next to the user's yellow name.
-        int found = r.count(r.foes) + r.count(r.allies);
-        if (found > 1 || found == 1 && own >= 0) r.phase = DRAFT;
+        r.me = r.allies[own];
+        r.phase = DRAFT; // also without a known hero: skins can hide them all
         return r;
     }
 
@@ -100,7 +100,7 @@ final class Vision {
     }
 
     /** Two rows of up to five spread-out names, far apart: that is the loading screen, not the hero list. */
-    private boolean loading(List<Text> texts, int w, int h, Result out) {
+    private boolean loading(List<Text> texts, int[] px, int w, int h, Result out) {
         List<float[]> f = new ArrayList<float[]>(); // hero index, x, y
         for (Text t : texts) { int i = hero(t.s); if (i >= 0) f.add(new float[]{i, t.x, t.y}); }
         if (f.size() < 6) return false;
@@ -126,9 +126,30 @@ final class Vision {
             Collections.sort(row, by(1));
             for (int i = 1; i < row.size(); i++) if (row.get(i)[1] - row.get(i - 1)[1] < w * .08f) return false;
         }
-        for (int i = 0; i < top.size(); i++) out.allies[i] = ids[(int) top.get(i)[0]];
-        for (int i = 0; i < low.size(); i++) out.foes[i] = ids[(int) low.get(i)[0]];
+        // Either team can be on top. Enemy cards have red frames and bars, the user's team blue ones.
+        boolean foesOnTop = red(px, w, h, top) > red(px, w, h, low);
+        int[] up = foesOnTop ? out.foes : out.allies, down = foesOnTop ? out.allies : out.foes;
+        for (int i = 0; i < top.size(); i++) up[i] = ids[(int) top.get(i)[0]];
+        for (int i = 0; i < low.size(); i++) down[i] = ids[(int) low.get(i)[0]];
+        String me = norm(nick);
+        int bd = me.length() < 3 ? 0 : 1 + me.length() / 4;
+        for (float[] c : foesOnTop ? low : top) for (Text t : texts) {
+            float dy = t.y - c[2];
+            if (dy < h * .02f || dy > h * .05f || Math.abs(t.x - c[1]) > w * .05f) continue; // the player name under this hero
+            int d = distance(norm(t.s), me);
+            if (d < bd) { bd = d; out.me = ids[(int) c[0]]; }
+        }
         return true;
+    }
+    /** Share of red among the red and blue pixels in the bar along the bottom of a row of cards. */
+    private static float red(int[] px, int w, int h, List<float[]> row) {
+        int y0 = (int) (row.get(0)[2] + h * .08f), y1 = Math.min(h, (int) (row.get(0)[2] + h * .103f));
+        int x0 = Math.max(0, (int) (row.get(0)[1] - w * .03f)), x1 = Math.min(w, (int) (row.get(row.size() - 1)[1] + w * .07f)), r = 0, b = 0;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            int p = px[y * w + x], d = (p >> 16 & 255) - (p & 255);
+            if (d > 40) r++; else if (d < -40) b++;
+        }
+        return r + b == 0 ? .5f : r / (float) (r + b);
     }
     private static Comparator<float[]> by(final int k) {
         return new Comparator<float[]>() { @Override public int compare(float[] a, float[] b) { return Float.compare(a[k], b[k]); } };
@@ -153,18 +174,45 @@ final class Vision {
     }
 
     /* ---------- text reading (PP-OCRv3 detection + recognition) ---------- */
-    List<Text> read(int[] px, int w, int h) throws Exception {
+    /** The user's player name; set it to find the own hero on the loading screen. */
+    volatile String nick = "";
+
+    /** Hero and player names of the loading screen. On wide phones they always sit in the same two strips, which is many times faster than reading everything. */
+    private List<Text> names(int[] px, int w, int h) throws Exception {
+        if (w < h * 1.95f) return read(px, w, h);
+        List<Text> top = read(px, w, h, 0, (int) (h * .285f), w, (int) (h * .14f));
+        int n = 0;
+        for (Text t : top) if (hero(t.s) >= 0) n++;
+        if (n < 2) return top; // not a loading screen
+        List<Text> all = new ArrayList<Text>(top);
+        all.addAll(read(px, w, h, 0, (int) (h * .805f), w, (int) (h * .14f)));
+        return all;
+    }
+    /** The user's player name, or null when the left edge does not show the column of player names of a draft. */
+    private String nick(int[] px, int w, int h, int slot) throws Exception {
+        String[] at = new String[5]; int n = 0;
+        for (Text t : read(px, w, h, 0, (int) (h * .1f), (int) (h * .6f), (int) (h * .84f))) {
+            float s = (t.y / h - .2556f) / .1593f; int i = Math.round(s);
+            if (i < 0 || i > 4 || Math.abs(s - i) > .09f || t.x > h * .4f || norm(t.s).length() < 2) continue;
+            if (at[i] == null) n++;
+            if (at[i] == null || t.s.length() > at[i].length()) at[i] = t.s;
+        }
+        return n >= 3 && at[slot] != null ? at[slot] : null;
+    }
+    List<Text> read(int[] px, int w, int h) throws Exception { return read(px, w, h, 0, 0, w, h); }
+    /** Reads the text inside one rectangle; positions are those of the whole picture. */
+    List<Text> read(int[] px, int w, int h, int left, int up, int rw0, int rh0) throws Exception {
         float s = Math.min(1f, 1280f / w);
-        int dw = Math.max(32, Math.round(w * s / 32) * 32), dh = Math.max(32, Math.round(h * s / 32) * 32);
-        float[] in = tensor(px, w, 0, 0, w, h, dw, dh, dw, new float[]{.485f, .456f, .406f}, new float[]{.229f, .224f, .225f});
+        int dw = Math.max(32, (int) Math.ceil(rw0 * s / 32) * 32), dh = Math.max(32, (int) Math.ceil(rh0 * s / 32) * 32);
+        float[] in = tensor(px, w, left, up, rw0, rh0, dw, dh, dw, new float[]{.485f, .456f, .406f}, new float[]{.229f, .224f, .225f});
         float[] map;
         try (OnnxTensor t = OnnxTensor.createTensor(env, FloatBuffer.wrap(in), new long[]{1, 3, dh, dw});
              OrtSession.Result o = det.run(Collections.singletonMap("x", t))) { map = floats(o); }
         List<Text> out = new ArrayList<Text>();
         for (int[] b : boxes(map, dw, dh)) {
             float bw = b[2] - b[0] + 1, bh = b[3] - b[1] + 1, pad = bw * bh * 1.6f / (2 * (bw + bh));
-            int x0 = clamp((int) ((b[0] - pad) * w / dw), w), y0 = clamp((int) ((b[1] - pad) * h / dh), h);
-            int x1 = clamp((int) ((b[2] + 1 + pad) * w / dw), w), y1 = clamp((int) ((b[3] + 1 + pad) * h / dh), h);
+            int x0 = left + clamp((int) ((b[0] - pad) * rw0 / dw), rw0), y0 = up + clamp((int) ((b[1] - pad) * rh0 / dh), rh0);
+            int x1 = left + clamp((int) ((b[2] + 1 + pad) * rw0 / dw), rw0), y1 = up + clamp((int) ((b[3] + 1 + pad) * rh0 / dh), rh0);
             int cw = x1 - x0, ch = y1 - y0;
             if (ch < 7 || cw < ch || cw > ch * 14) continue; // too small, vertical, or a sentence: not a hero name
             int rw = Math.max(48, Math.round(48f * cw / ch)), tw = Math.max(rw, 160);

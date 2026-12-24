@@ -28,12 +28,16 @@ final class Detector {
 
     static volatile String last = "{\"seq\":0}";
     static volatile boolean active;
-    private static final long PAUSE_IN_MATCH = 5 * 60_000L, IDLE = 2000;
+    /** What the last look saw, shown in the app so that problems can be told apart. */
+    static volatile String info = "";
+    private static int looks;
+    private static void tell(String s) { info = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) + ", " + s; }
+    private static final long PAUSE_IN_MATCH = 5 * 60_000L, IDLE = 1000;
 
     private final Context c;
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final HandlerThread thread = new HandlerThread("detector", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+    private final HandlerThread thread = new HandlerThread("detector", android.os.Process.THREAD_PRIORITY_DEFAULT) /* background threads starve while the game loads */;
     private final Handler work;
     private MediaProjection projection;
     private VirtualDisplay display;
@@ -60,7 +64,10 @@ final class Detector {
         density = dpi;
         size(screen);
         display = projection.createVirtualDisplay("DraftMate", width, height, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
-        active = true;
+        active = true; looks = 0; tell("started");
+        work.post(new Runnable() { @Override public void run() { // before the draft, not during it
+            try { if (!closed && vision == null) vision = load(c); } catch (Throwable e) { broken(e); }
+        } });
         work.post(tick);
     }
     private void size(Point s) {
@@ -68,15 +75,15 @@ final class Detector {
         width = Math.round(s.x * k) & ~1; height = Math.round(s.y * k) & ~1;
         reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
     }
-    void resize(final Point s) {
-        work.post(new Runnable() { @Override public void run() {
-            if (closed || display == null) return;
-            ImageReader old = reader;
-            size(s);
-            display.resize(width, height, density);
-            display.setSurface(reader.getSurface());
-            old.close();
-        } });
+    void resize(final Point s) { work.post(new Runnable() { @Override public void run() { resizeNow(s); } }); }
+    private void resizeNow(Point s) {
+        if (closed || display == null) return;
+        ImageReader old = reader;
+        size(s);
+        display.resize(width, height, density);
+        display.setSurface(reader.getSurface());
+        old.close();
+        looking = false; pending = null;
     }
     void lookNow() { work.post(new Runnable() { @Override public void run() { pausedUntil = 0; previous = ""; reported = ""; work.removeCallbacks(tick); tick.run(); } }); }
 
@@ -93,6 +100,13 @@ final class Detector {
         } });
     }
 
+    private void broken(Throwable e) {
+        Log.w("DraftMate", "scan failed", e);
+        tell("problem: " + e.getClass().getSimpleName() + " " + e.getMessage());
+        if (!(e instanceof LinkageError)) return;
+        Data.prefs(c).edit().putBoolean("autoDetect", false).apply(); // this phone cannot run the text reader
+        main.post(new Runnable() { @Override public void run() { if (!closed) host.ended(); } });
+    }
     private final Runnable tick = new Runnable() { @Override public void run() {
         if (closed) return;
         long t = System.currentTimeMillis();
@@ -103,9 +117,11 @@ final class Detector {
             work.postDelayed(this, may ? 500 : IDLE);
             return;
         }
+        Point real = new Point();
+        ((android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealSize(real);
+        if (real.x > real.y != width > height) { resizeNow(real); work.postDelayed(this, 500); return; } // the phone was turned and nobody told us
         try { look(); }
-        catch (UnsatisfiedLinkError | NoClassDefFoundError e) { Log.w("DraftMate", "unsupported phone", e); Data.prefs(c).edit().putBoolean("autoDetect", false).apply(); main.post(new Runnable() { @Override public void run() { host.ended(); } }); return; }
-        catch (Throwable e) { Log.w("DraftMate", "scan failed", e); }
+        catch (Throwable e) { broken(e); if (closed) return; }
         // Rest at least as long as the scan took, so slow phones keep half their time for the game.
         if (!closed) work.postDelayed(this, Math.max(IDLE, System.currentTimeMillis() - t));
     } };
@@ -114,11 +130,11 @@ final class Detector {
         int w, h; int[] px;
         try (Image im = reader.acquireLatestImage()) {
             if (im == null) { // screen unchanged
-                if (pending == null) return;
+                if (pending == null) { if (looks == 0) tell("no picture from Android yet"); return; }
                 w = pw; h = ph; px = pending;
             } else {
             w = im.getWidth(); h = im.getHeight();
-            if (w <= h) return;
+            if (w <= h) { tell("picture is upright " + w + "x" + h); return; }
             Image.Plane p = im.getPlanes()[0];
             ByteBuffer b = p.getBuffer(); int row = p.getRowStride(), pix = p.getPixelStride();
             px = new int[w * h]; byte[] line = new byte[w * pix];
@@ -130,7 +146,13 @@ final class Detector {
         }
         pending = null;
         if (vision == null) vision = load(c);
+        vision.nick = Data.prefs(c).getString("nick", "");
+        long t = System.nanoTime();
         Vision.Result r = vision.scan(px, w, h);
+        looks++;
+        tell((r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies")
+            + ". Look " + looks + ", " + (System.nanoTime() - t) / 1000000 + " ms, " + w + "x" + h);
+        if (r.phase == Vision.DRAFT && !r.nick.equals(vision.nick)) Data.prefs(c).edit().putString("nick", r.nick).apply(); // stays on the phone
         if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
         boolean sure = r.phase == Vision.LOADING;
         String now = new JSONObject().put("phase", sure ? "loading" : "draft").put("allies", list(r.allies)).put("foes", list(r.foes)).put("me", r.me).toString();
