@@ -153,7 +153,7 @@ final class Detector {
         Vision.Result r = vision.scan(px, w, h, System.currentTimeMillis() >= pausedUntil);
         looks++;
         if (r.phase == Vision.SHOP || r.phase == Vision.SCORE || System.currentTimeMillis() >= pausedUntil) // in a match keep the last useful line
-        tell(r.phase == Vision.SHOP ? "shop with " + r.build.size() + " items" : (r.phase == Vision.SCORE ? "scoreboard" : r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies, own hero " + (r.me == 0 ? "not found" : "found"))
+        tell(r.phase == Vision.SHOP ? "shop with " + r.build.size() + " of 6 build items" : (r.phase == Vision.SCORE ? "scoreboard" : r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies, own hero " + (r.me == 0 ? "not found" : "found"))
             + ". Look " + looks + ", " + (System.nanoTime() - t) / 1000000 + " ms, " + w + "x" + h);
         if (r.phase == Vision.DRAFT && !r.nick.equals(vision.nick)) Data.prefs(c).edit().putString("nick", r.nick).apply(); // stays on the phone
         if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
@@ -181,10 +181,10 @@ final class Detector {
             JSONObject items = new JSONObject();
             for (int i = 0; i < 5; i++) if (r.foes[i] != 0) items.put(String.valueOf(r.foes[i]), new JSONArray(r.foeItems.get(i)));
             o.put("allies", list(r.allies)).put("foes", list(r.foes)).put("me", r.me).put("items", items).put("own", new JSONArray(r.own));
-        } else o.put("build", new JSONArray(r.build));
+        } else o.put("build", new JSONArray(r.build)).put("own", new JSONArray(r.own));
         String now = o.toString();
         if (!now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
-        rest = System.currentTimeMillis() + 5000;
+        rest = System.currentTimeMillis() + (score ? 5000 : r.build.size() < 6 ? 0 : 2000); // a scrolled list: keep looking
         if (now.equals(reported)) return;
         reported = now;
         if (score && r.count(r.foes) == 5) pausedUntil = System.currentTimeMillis() + PAUSE_IN_MATCH; // the match is running

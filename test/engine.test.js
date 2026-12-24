@@ -48,6 +48,10 @@ console.log(`OK: saved builds keep their order in ${tot} drafts; ${(100 * one1 /
   assert.equal(show2('after changing it:', { build: a.items, seen }).swaps.length, 0);
   const g = show2('foes with anti-heal:', { build: ["Haas's Claws", ...shop.filter(i => i !== 'Golden Staff')], seen: { [foes[0]]: ['glowingwand'], [foes[3]]: ['seahalberd'] } }); assert(!g.items.includes("Haas's Claws"));
   const m = e.analyse(id('Hanzo'), foes, { [foes[3]]: ['antiquecuirass', 'bladearmor'] }), m0 = e.analyse(id('Hanzo'), foes); assert(m.need.tank > (m0.need.tank || 0)); }
+{ // second real match: Obsidia with her build from the shop
+  const f = ['Belerick', 'Nolan', 'Argus', 'Hanabi', 'Vexana'].map(id), k = [['rapidboots', 'leatherjerkin', 'magicresistcloak'], ['toughboots', 'furyhammer', 'dagger'], ['toughboots', 'knife'], ['swiftboots', 'swiftcrossbow'], ['arcaneboots', 'exoticveil']];
+  const s = e.setup(id('Obsidia'), 'gold', f, true, { build: ['Warrior Boots', 'Windtalker', "Haas's Claws", 'Sky Piercer', "Berserker's Fury", 'Malefic Gun'], seen: Object.fromEntries(f.map((x, i) => [x, k[i]])), own: ['warriorboots', 'roguemeteor', 'knife'] });
+  assert(s.mine && s.items.includes('Warrior Boots')); console.log('Obsidia real match:', s.swaps.map(x => `${x.replaces} -> ${x.item} (${x.text})`).join(', ') || 'no change'); }
 let loops = 0, real = 0, few = 0, most = 0; const parts = ['seahalberd', 'glowingwand', 'antiquecuirass', 'athenasshield', 'haassclaws', 'oracle', 'knife', 'rapidboots', 'bladearmor'];
 for (const h of e.heroes) for (const lane of e.lanesOf(h.id)) { const all = e.setup(h.id, lane, [], true).items;
   for (let k = 0; k < 10; k++) { const en = new Set(); while (en.size < 5) { const x = e.heroes[rnd(e.heroes.length)].id; if (x !== h.id) en.add(x); }

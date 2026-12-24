@@ -121,27 +121,54 @@ final class Vision {
         }
         r.phase = SCORE;
     }
-    /** The six named items of the "Recommended" page in the shop's simple mode. */
+    private static final float[] BAG = {-.563f, -.4625f, -.362f, -.261f, -.161f, -.0605f};
+    /** The named items of the "Recommended" page in the shop's simple mode, wherever the list stands, and the items the user owns.
+        The game may pin a tip for one enemy ("For Vexana") above the list: that item is not part of the build. */
     private void shop(int[] px, int w, int h, Result r) throws Exception {
-        List<Text> t = read(px, w, h, Math.max(0, (int) (w / 2f - .49f * h)), (int) (h * .135f), (int) (h * .5f), (int) (h * .5f));
+        List<Text> t = read(px, w, h, Math.max(0, (int) (w / 2f - .49f * h)), (int) (h * .135f), (int) (h * .5f), (int) (h * .675f));
         Collections.sort(t, new Comparator<Text>() { @Override public int compare(Text a, Text b) { return Float.compare(a.y, b.y); } });
-        StringBuilder[] cell = new StringBuilder[6];
-        for (int i = 0; i < 6; i++) cell[i] = new StringBuilder();
-        for (Text a : t) {
-            int row = Math.max(0, Math.min(2, (int) ((a.y / h - .135f) / .169f))), col = a.x < w / 2f - .2f * h ? 0 : 1;
-            cell[row * 2 + col].append(norm(a.s));
+        float top = 0;
+        for (Text a : t) if (a.y < .31f * h && a.y > .25f * h && a.x < w / 2f - .2f * h && a.s.trim().startsWith("For")) top = .325f * h;
+        final List<Object[]> hits = new ArrayList<Object[]>(); // y, column, key
+        for (int col = 0; col < 2; col++) {
+            StringBuilder all = new StringBuilder(); List<float[]> at = new ArrayList<float[]>(); // names may break over two lines
+            for (Text a : t) if (a.y >= top && (a.x < w / 2f - .2f * h ? 0 : 1) == col) { at.add(new float[]{all.length(), a.y}); all.append(norm(a.s)); }
+            for (int wrong = 0; wrong < 2; wrong++) for (String k : items.longFirst) {
+                String n = norm(k); int p = n.length() < 6 + 2 * wrong ? -1 : near(all, n, wrong);
+                if (p < 0) continue;
+                float y = 0; for (float[] a : at) if (a[0] <= p) y = a[1];
+                hits.add(new Object[]{y, col, k});
+                for (int i = p; i < Math.min(all.length(), p + n.length()); i++) all.setCharAt(i, '#');
+            }
         }
-        for (StringBuilder c : cell) {
-            String s = c.toString(), k = null;
-            for (String key : items.keys) if (key.length() > 5 && s.contains(norm(key)) && (k == null || key.length() > k.length())) k = key;
-            if (k != null && !r.build.contains(k)) r.build.add(k);
+        final float rowGap = .12f * h;
+        Collections.sort(hits, new Comparator<Object[]>() { @Override public int compare(Object[] a, Object[] b) { // rows, then columns
+            int d = Math.round(((Float) a[0] - (Float) b[0]) / rowGap); return d != 0 ? d : (Integer) a[1] - (Integer) b[1]; } });
+        boolean boots = false;
+        for (Object[] o : hits) { r.build.add((String) o[2]); boots |= ((String) o[2]).endsWith("boots"); }
+        for (float x : BAG) { String k = items.find(px, w, h, w / 2f + x * h, .8875f * h, .0405f); if (k != null) r.own.add(k); }
+        if (!boots) for (String k : r.own) if (k.endsWith("boots") && k.length() > 5) { r.build.add(0, k); break; } // scrolled out of view
+        while (r.build.size() > 6) r.build.remove(6);
+        if (r.build.size() >= 3 || !r.own.isEmpty()) r.phase = SHOP;
+    }
+    /** First place where the name appears with at most the given number of wrong, missing or extra letters, or -1. */
+    private static int near(CharSequence s, String n, int wrong) {
+        if (wrong == 0) return s.toString().indexOf(n);
+        for (int p = 0; p + n.length() - 1 <= s.length(); p++) {
+            int i = 0; while (i < n.length() && p + i < s.length() && s.charAt(p + i) == n.charAt(i)) i++;
+            if (i == 0) continue;
+            if (same(s, p + i + 1, n, i + 1) || same(s, p + i, n, i + 1) || same(s, p + i + 1, n, i)) return p;
         }
-        if (r.build.size() >= 5) r.phase = SHOP;
+        return -1;
+    }
+    private static boolean same(CharSequence s, int p, String n, int i) {
+        for (; i < n.length(); i++, p++) if (p >= s.length() || s.charAt(p) != n.charAt(i)) return false;
+        return true;
     }
     static final class Items {
         private static final int T = 40, N = 24;
         private static final float MIN = .8f, MARGIN = .12f;
-        final String[] keys;
+        final String[] keys, longFirst;
         private final float[][][] all;
         private static final int[] USE;
         static { // a disc without the corner where the game draws a badge on blessed boots
@@ -153,6 +180,8 @@ final class Vision {
             USE = Arrays.copyOf(u, n);
         }
         Items(int[] sheet, String[] keys) {
+            longFirst = keys.clone();
+            Arrays.sort(longFirst, new Comparator<String>() { @Override public int compare(String a, String b) { return b.length() - a.length(); } });
             this.keys = keys; all = new float[keys.length][3][];
             for (int i = 0; i < keys.length; i++) for (int z = 0; z < 3; z++) { float in = T * .05f * z; all[i][z] = cut(sheet, T, in, i * T + in, T - 2 * in, 0); }
         }
@@ -177,8 +206,9 @@ final class Vision {
             for (int i = 0; i < o.length; i++) o[i] *= f;
             return o;
         }
-        String find(int[] px, int w, int h, float cx, float cy) {
-            float q = .0285f * h, d = .002f * h; float[] top = new float[keys.length];
+        String find(int[] px, int w, int h, float cx, float cy) { return find(px, w, h, cx, cy, .0285f); }
+        String find(int[] px, int w, int h, float cx, float cy, float half) {
+            float q = half * h, d = .002f * h; float[] top = new float[keys.length];
             for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
                 float[] v = cut(px, w, cx - q + i * d, cy - q + j * d, 2 * q, 250);
                 if (v == null) return null;

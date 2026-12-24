@@ -5,7 +5,7 @@
   const LANES = [['gold', 'Gold'], ['exp', 'EXP'], ['mid', 'Mid'], ['jungle', 'Jungle'], ['roam', 'Roam']];
   const app = document.getElementById('app');
   const blank = () => ({ me: 0, lane: 'gold', ally: [], foe: [], ban: [], fav: [], tab: OVERLAY ? 'setup' : 'home', look: 0, favOnly: false,
-    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0, game: true, saved: {}, seen: {}, own: [] });
+    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0, game: true, saved: {}, part: [], seen: {}, own: [] });
   let E, S = blank(), picker = null;
 
   // All text goes through textContent: downloaded data can never become markup.
@@ -33,11 +33,18 @@
     const ok = a => (a || []).filter(i => E.byId.has(i)), foes = ok(d.foes), team = ok(d.allies);
     if (d.phase === 'shop') { // the build that is active in the game right now
       const l = (d.build || []).map(E.itemName).filter(Boolean);
-      if (!S.me || l.length < 5 || l.length < d.build.length) return false;
-      S.saved = { ...S.saved, [S.me]: l }; return true;
+      if (!S.me) return false;
+      if (d.own) S.own = d.own;
+      const old = S.saved[S.me] || [], keep = b => { S.saved = { ...S.saved, [S.me]: b }; S.part = []; };
+      if (l.length >= 6) keep(l.slice(0, 6));
+      else if (l.length && !l.every(i => old.includes(i))) { // the list is scrolled: put the parts together
+        const all = [...new Set([...S.part, ...l])];
+        if (all.length === 6) keep(all); else S.part = all.length > 6 ? l : all;
+      }
+      return true;
     }
     if (d.phase === 'loading' || d.phase === 'score') {
-      if (S.sure && foes.length > 2 && foes.filter(i => S.foe.includes(i)).length < 3) { S.match++; S.ban = []; S.foe = []; S.ally = []; S.seen = {}; S.own = []; } // another match whose draft was not seen
+      if (S.sure && foes.length > 2 && foes.filter(i => S.foe.includes(i)).length < 3) { S.match++; S.ban = []; S.foe = []; S.ally = []; S.seen = {}; S.own = []; S.part = []; } // another match whose draft was not seen
       S.foe = [...foes, ...S.foe.filter(i => !foes.includes(i) && !team.includes(i))].slice(0, foes.length >= 5 ? foes.length : 5);
       if (ok([d.me]).length) { if (S.me !== d.me) { S.me = d.me; const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; } }
       else if (team.length === 5 && !team.includes(S.me)) S.me = 0;
@@ -47,7 +54,7 @@
     } else {
       // A new draft clears the last build. One lone hero is not proof enough, it may be a picture in the shop.
       if (S.sure && !d.me && foes.length + team.length < 2) return false;
-      if (S.sure) { S.seen = {}; S.own = []; S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.auto = 0; S.sure = false; S.match++; } // a new draft began
+      if (S.sure) { S.seen = {}; S.own = []; S.part = []; S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.auto = 0; S.sure = false; S.match++; } // a new draft began
       if (ok([d.me]).length && d.me !== S.auto) { S.me = S.auto = d.me; S.meNew = false; S.ally = S.ally.filter(i => i !== d.me); S.foe = S.foe.filter(i => i !== d.me); const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; }
       const add = foes.filter(i => !S.no.includes(i) && !S.foe.includes(i) && i !== S.me);
       const own = S.foe.filter(i => !S.guess.includes(i)), old = S.foe.filter(i => S.guess.includes(i));
@@ -104,7 +111,7 @@
       el('div', 'lab', 'Enemies'), slots('foe', 5, 'foe'), el('div', 'lab', 'Allies'), slots('ally', 4, 'me'),
       N ? btn('act wide', () => N.detect(), JSON.parse(N.status()).detect ? 'Look at screen again' : 'Detect picks from screen') : null,
       N ? btn('act wide', () => { N.toggleBar(); render(); }, JSON.parse(N.status()).bar ? 'Item bar: on' : 'Item bar: off') : null,
-      el('div', 'lab', ''), el('div', 'row', btn('act', () => open('ban'), `Bans ${S.ban.length}`), btn('act', () => { S.me = 0; S.ally = []; S.foe = []; S.ban = []; S.guess = []; S.no = []; S.seen = {}; S.own = []; S.sure = false; S.match++; S.tab = 'pick'; go(); }, 'New draft')));
+      el('div', 'lab', ''), el('div', 'row', btn('act', () => open('ban'), `Bans ${S.ban.length}`), btn('act', () => { S.me = 0; S.ally = []; S.foe = []; S.ban = []; S.guess = []; S.no = []; S.seen = {}; S.own = []; S.part = []; S.sure = false; S.match++; S.tab = 'pick'; go(); }, 'New draft')));
   }
 
   /* ---------- result views ---------- */
@@ -116,7 +123,7 @@
   function sendItems() {
     if (!N || !N.items) return;
     const s = S.me ? E.setup(S.me, S.lane, S.foe, S.game, real()) : null, it = n => ({ name: n, key: itemKey(n), tab: tabOf(n) });
-    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, known: !!(s && s.mine), own: S.own, items: s ? s.items.map(it) : [],
+    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, known: !!(s && s.mine), part: S.part.length > 0, own: S.own, items: s ? s.items.map(it) : [],
       swaps: s ? s.swaps.map(x => ({ from: x.replaces, fromKey: itemKey(x.replaces), ...it(x.item) })) : [] }));
   }
   function setupBody(s, foes) {

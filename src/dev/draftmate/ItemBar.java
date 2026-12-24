@@ -34,6 +34,7 @@ final class ItemBar {
     private final TextView next;
     private final LayoutParams lp;
     private final List<String> names = new ArrayList<String>(), keys = new ArrayList<String>(), tabs = new ArrayList<String>(), from = new ArrayList<String>();
+    private boolean part; // only some of the build was visible
     private boolean known; // the player's real build was read from the shop
     private final Set<String> own = new HashSet<String>(); // seen on the scoreboard
     private boolean game; // the game buys by itself: show only what to change in the saved build
@@ -66,12 +67,12 @@ final class ItemBar {
 
     /** Reads the list the page last calculated. Ticks survive a changed build but not a new match or hero. */
     void load() {
-        names.clear(); keys.clear(); tabs.clear(); from.clear(); own.clear(); game = false; known = false;
+        names.clear(); keys.clear(); tabs.clear(); from.clear(); own.clear(); game = false; known = false; part = false;
         try {
             JSONObject o = new JSONObject(Data.prefs(c).getString("items", "{}"));
             match = o.optString("match");
             game = o.optBoolean("game") && o.optBoolean("ready");
-            known = o.optBoolean("known");
+            known = o.optBoolean("known"); part = o.optBoolean("part");
             JSONArray w = o.optJSONArray("own");
             for (int i = 0; w != null && i < w.length(); i++) own.add(w.getString(i));
             if (o.optBoolean("game") && !game) { draw(); return; } // enemies not known yet
@@ -118,7 +119,7 @@ final class ItemBar {
             v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { if (game) openPanel.run(); else toggle(key); } });
             icons.addView(v, new LinearLayout.LayoutParams(dp(36), dp(36)));
         }
-        if (game && !known && Detector.active) next.setText("Open the shop once\nto check your build");
+        if (game && !known && Detector.active) next.setText(part ? "Scroll up in the shop\nto read all 6 items" : "Open the shop once\nto check your build");
         else if (game) next.setText(names.isEmpty() ? "Your build fits" : first < 0 ? "Build is set" : "Change in your build\nto " + names.get(first));
         else next.setText(names.isEmpty() ? "" : first < 0 ? "Build complete" : names.get(first) + (tabs.get(first).isEmpty() ? "" : "\n" + tabs.get(first) + " tab"));
     }
