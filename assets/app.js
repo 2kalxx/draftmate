@@ -5,7 +5,7 @@
   const LANES = [['gold', 'Gold'], ['exp', 'EXP'], ['mid', 'Mid'], ['jungle', 'Jungle'], ['roam', 'Roam']];
   const app = document.getElementById('app');
   const blank = () => ({ me: 0, lane: 'gold', ally: [], foe: [], ban: [], fav: [], tab: OVERLAY ? 'setup' : 'home', look: 0, favOnly: false,
-    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0 });
+    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0, game: true });
   let E, S = blank(), picker = null;
 
   // All text goes through textContent: downloaded data can never become markup.
@@ -108,8 +108,9 @@
   /* The shopping list for the bar over the game. */
   function sendItems() {
     if (!N || !N.items) return;
-    const s = S.me ? E.setup(S.me, S.lane, S.foe) : null;
-    N.items(JSON.stringify({ match: S.match + '-' + S.me, items: s ? s.items.map(n => ({ name: n, key: itemKey(n), tab: tabOf(n) })) : [] }));
+    const s = S.me ? E.setup(S.me, S.lane, S.foe, S.game) : null, it = n => ({ name: n, key: itemKey(n), tab: tabOf(n) });
+    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, items: s ? s.items.map(it) : [],
+      swaps: s ? s.swaps.map(x => ({ from: x.replaces, fromKey: itemKey(x.replaces), ...it(x.item) })) : [] }));
   }
   function setupBody(s, foes) {
     const fresh = new Map(s.swaps.map(x => [x.item, x]));
@@ -138,7 +139,13 @@
       if (!S.me && S.ally.length) return [el('h2', '', 'Which hero are you?'), el('div', 'dim', 'Your team was detected. Tap your hero to get the setup.'),
         ...S.ally.map(i => heroLine(i, H(i).roles.join(', '), 'This is me', 'g', () => { S.me = i; S.ally = S.ally.filter(x => x !== i); S.guess = S.guess.filter(x => x !== i); S.meNew = !S.sure; const l = E.lanesOf(i); if (!l.includes(S.lane)) S.lane = l[0]; go(); })), btn('act', () => open('me'), 'Another hero')];
       if (!S.me) return [el('h2', '', 'Choose your hero'), el('p', 'dim', 'Then add each enemy as they lock in. Items, emblem, talents and spell adjust after every pick.'), btn('pri', () => open('me'), 'Choose hero')];
-      const s = E.setup(S.me, S.lane, S.foe); return setupBody(s, S.foe); },
+      const s = E.setup(S.me, S.lane, S.foe, S.game), chip = (v, t) => btn('chip' + (!!S.game === v ? ' on' : ''), () => { S.game = v; go(); }, t);
+      const mode = [el('div', 'row', chip(true, 'The game buys for me'), chip(false, 'I buy myself'))];
+      if (S.game) mode.push(el('div', 'it change', el('div', '',
+        el('b', '', !S.foe.length ? 'Save this build in the game' : s.swaps.length ? `Change ${s.swaps.length} item${s.swaps.length > 1 ? 's' : ''} in the build you saved` : 'No changes, your saved build fits'),
+        !S.foe.length ? el('small', '', 'Save these six items in this order for ' + name(S.me) + '. In each match you only change what is shown here.')
+          : s.swaps.map(x => el('div', 'row', itemPic(x.replaces), el('span', '', x.replaces + ' \u2192 '), itemPic(x.item), el('b', '', x.item))))));
+      return [...mode, ...setupBody(s, S.foe)]; },
     pick() {
       const l = E.picks(S.lane, S.ally, S.foe, S.ban, S.favOnly && S.fav.length ? S.fav : null).slice(0, 15), lane = LANES.find(x => x[0] === S.lane)[1];
       return [el('h2', '', `Best ${lane} picks`), el('div', 'dim', S.foe.length ? 'Ranked against ' + S.foe.map(name).join(', ') : 'Ranked by current win rate. Add enemies for counter picks.'),

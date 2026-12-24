@@ -25,7 +25,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Slim shopping list over the game. The player buys; tapping a picture here only ticks it off. */
+/** Slim shopping list over the game, or the changes to the build saved in the game. The player buys or edits; tapping a picture here only ticks it off. */
 final class ItemBar {
     private final Context c;
     private final WindowManager wm;
@@ -33,7 +33,8 @@ final class ItemBar {
     private final LinearLayout view, icons;
     private final TextView next;
     private final LayoutParams lp;
-    private final List<String> names = new ArrayList<String>(), keys = new ArrayList<String>(), tabs = new ArrayList<String>();
+    private final List<String> names = new ArrayList<String>(), keys = new ArrayList<String>(), tabs = new ArrayList<String>(), from = new ArrayList<String>();
+    private boolean game; // the game buys by itself: show only what to change in the saved build
     private boolean shown;
     private String match = "";
 
@@ -63,13 +64,16 @@ final class ItemBar {
 
     /** Reads the list the page last calculated. Ticks survive a changed build but not a new match or hero. */
     void load() {
-        names.clear(); keys.clear(); tabs.clear();
+        names.clear(); keys.clear(); tabs.clear(); from.clear(); game = false;
         try {
             JSONObject o = new JSONObject(Data.prefs(c).getString("items", "{}"));
             match = o.optString("match");
-            JSONArray a = o.optJSONArray("items");
+            game = o.optBoolean("game") && o.optBoolean("ready");
+            if (o.optBoolean("game") && !game) { draw(); return; } // enemies not known yet
+            JSONArray a = o.optJSONArray(game ? "swaps" : "items");
             for (int i = 0; a != null && i < a.length(); i++) {
                 JSONObject x = a.getJSONObject(i);
+                from.add(x.optString("fromKey"));
                 names.add(x.getString("name")); keys.add(x.getString("key")); tabs.add(x.optString("tab"));
             }
         } catch (org.json.JSONException e) { names.clear(); }
@@ -92,9 +96,15 @@ final class ItemBar {
         for (int i = 0; i < names.size(); i++) {
             final String key = keys.get(i); boolean done = b.contains(key);
             if (!done && first < 0) first = i;
-            ImageView v = new ImageView(c);
-            try (InputStream in = c.getAssets().open("items/" + key + ".webp")) { v.setImageBitmap(BitmapFactory.decodeStream(in)); }
-            catch (java.io.IOException e) { v.setBackgroundColor(0xff2a3543); }
+            if (game) {
+                ImageView old = pic(from.get(i));
+                old.setAlpha(done ? .15f : .55f);
+                icons.addView(old, new LinearLayout.LayoutParams(dp(30), dp(30)));
+                TextView arrow = new TextView(c);
+                arrow.setText("\u2192"); arrow.setTextColor(done ? 0x60ffffff : Color.WHITE); arrow.setPadding(dp(2), 0, dp(2), 0);
+                icons.addView(arrow);
+            }
+            ImageView v = pic(key);
             v.setAlpha(done ? .25f : 1f);
             v.setPadding(dp(2), dp(2), dp(2), dp(2));
             if (i == first) { GradientDrawable ring = new GradientDrawable(); ring.setCornerRadius(dp(8)); ring.setStroke(dp(2), 0xffffc14d); v.setBackground(ring); }
@@ -102,11 +112,19 @@ final class ItemBar {
             v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { toggle(key); } });
             icons.addView(v, new LinearLayout.LayoutParams(dp(36), dp(36)));
         }
-        next.setText(names.isEmpty() ? "" : first < 0 ? "Build complete" : names.get(first) + (tabs.get(first).isEmpty() ? "" : "\n" + tabs.get(first) + " tab"));
+        if (game) next.setText(names.isEmpty() ? "No changes\nUse your saved build" : first < 0 ? "Build is set" : "Swap in the build\nfor " + names.get(first));
+        else next.setText(names.isEmpty() ? "" : first < 0 ? "Build complete" : names.get(first) + (tabs.get(first).isEmpty() ? "" : "\n" + tabs.get(first) + " tab"));
+    }
+
+    private ImageView pic(String key) {
+        ImageView v = new ImageView(c);
+        try (InputStream in = c.getAssets().open("items/" + key + ".webp")) { v.setImageBitmap(BitmapFactory.decodeStream(in)); }
+        catch (java.io.IOException e) { v.setBackgroundColor(0xff2a3543); }
+        return v;
     }
 
     void show(boolean on) {
-        on = on && !names.isEmpty();
+        on = on && (game || !names.isEmpty());
         if (on == shown) return;
         if (on) { place(); wm.addView(view, lp); } else wm.removeView(view);
         shown = on;

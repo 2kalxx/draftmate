@@ -30,3 +30,11 @@ for (const h of e.heroes) { const c = e.counters(h.id); assert(c.weak.length && 
   assert(e.setup(h.id, e.lanesOf(h.id)[0], c.weak.map(x => x.id))); }
 const w = e.heroes.map(h => { const s = e.setup(h.id, e.lanesOf(h.id)[0], e.counters(h.id).weak.map(x => x.id)); return s.swaps.length + s.runeChanges.length + (s.spell.from ? 1 : 0); });
 console.log(`OK: all ${e.heroes.length} heroes have counters; setup changes against their own counters for ${w.filter(Boolean).length}; min weak list ${Math.min(...e.heroes.map(h => e.counters(h.id).weak.length))}`);
+// Build saved in the game: every change is one slot, nothing else moves.
+let one1 = 0, tot = 0;
+for (const h of e.heroes) for (const lane of e.lanesOf(h.id)) { const b = e.setup(h.id, lane, [], true).items;
+  for (let k = 0; k < 10; k++) { const en = new Set(); while (en.size < 5) { const x = e.heroes[rnd(e.heroes.length)].id; if (x !== h.id) en.add(x); }
+    const s = e.setup(h.id, lane, [...en], true), want = b.slice(); s.swaps.forEach(x => { want[want.indexOf(x.replaces)] = x.item; });
+    assert.deepEqual(s.items, want, h.name); assert(s.swaps.length <= 3); tot++; if (s.swaps.length <= 2) one1++; } }
+for (const [n, l] of [['Ixia', 'gold'], ['Obsidia', 'gold'], ['Floryn', 'roam']]) { const s = e.setup(id(n), l, ['Estes', 'Hylos', 'Khufra', 'Alice', 'Marcel'].map(id), true); console.log(n, e.setup(id(n), l, [], true).items.join(' > '), '|', s.swaps.map(x => x.replaces + ' -> ' + x.item).join(', ') || 'no change'); }
+console.log(`OK: saved builds keep their order in ${tot} drafts; ${(100 * one1 / tot).toFixed(0)}% need two changes or fewer`);

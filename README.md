@@ -15,6 +15,11 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 - Drag the text to move the bar, tap the text to open the full panel. Switch it off with **Item bar** in the panel.
 - Item pictures and shop tabs come from other projects' data and may differ from the current patch.
 
+## Builds
+- **The game buys for me** (default): save the hero's six items in the game once. In each match the bar shows only which items to change in that build, usually one or two, and nothing else moves. Meant for the game's own automatic buying.
+- **I buy myself**: the bar is a shopping list in buying order.
+- DraftMate never taps in the game.
+
 ## Updates
 - **Update now** refreshes hero data and installs a newer app version.
 - **Update automatically** checks every time Mobile Legends starts (needs usage access) and installs on Wi-Fi within the first 90 seconds, before pick detection begins. If that is too slow it tries again after the game. A version you decline is not offered again; **Update now** still installs it.

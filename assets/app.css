@@ -37,3 +37,4 @@ h2{font-size:17px;margin:0 0 2px}h3{font-size:13px;color:var(--dim);margin:14px 
 .slot.maybe{border-color:var(--new)}.act.wide{width:100%;margin-top:8px}.note{color:var(--new)}
 .ip{width:34px;height:34px;border-radius:6px;flex:none}
 .hint{font-size:12px;margin:-2px 0 8px}
+.change{margin:8px 0 12px;outline:1.5px solid var(--me)}.change .row{align-items:center;margin-top:6px}.change b{display:inline}

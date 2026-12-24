@@ -101,7 +101,7 @@
       return item => best > 0 ? coverage([item], an.need) / best : 0;
     }
 
-    function adapt(h, b, an) {
+    function adapt(h, b, an, fixed) {
       const fit = fitOf(h.id, b.lane);
       let items = b.items.slice(); const swaps = [], used = new Set();
       const names = an.threats.map(t => ({ id: t.id, name: byId.get(t.id).name, w: t.weight }));
@@ -126,7 +126,7 @@
       }
       // Buy counter items right after the core instead of last.
       const late = swaps.filter(s => !BOOTS.test(s.item) && !b.core_items.includes(s.replaces)).map(s => s.item);
-      if (late.length) {
+      if (late.length && !fixed) { // a build saved in the game keeps its order, so each change is one slot
         const rest = items.filter(i => !late.includes(i));
         const at = Math.max(...rest.map((i, n) => b.core_items.includes(i) || BOOTS.test(i) ? n : -1)) + 1;
         rest.splice(at, 0, ...late); items = rest;
@@ -164,12 +164,13 @@
       const main = byId.get(id).lanes; return l.sort((a, b) => main.includes(b) - main.includes(a));
     }
 
-    function setup(heroId, lane, enemies) {
+    /* fixed: always start from the hero's standard build, the one the player saved in the game. */
+    function setup(heroId, lane, enemies, fixed) {
       const h = byId.get(heroId), all = builds.get(heroId) || [];
       let pool = all.filter(b => b.lane === lane); if (!pool.length) pool = all.filter(b => b.lane === (lanesOf(heroId)[0]));
       if (!pool.length) return null;
       const useLane = pool[0].lane, an = analyse(heroId, enemies);
-      const ranked = pool.map((b, i) => { const a = adapt(h, b, an); return { b, a, s: a.score - i * .8 - a.swaps.length * .15 }; }).sort((x, y) => y.s - x.s);
+      const ranked = (fixed ? pool.slice(0, 1) : pool).map((b, i) => { const a = adapt(h, b, an, fixed); return { b, a, s: a.score - i * .8 - a.swaps.length * .15 }; }).sort((x, y) => y.s - x.s);
       const { b, a } = ranked[0], r = runes(h, useLane, b, an), sp = spell(h, useLane, b, pool, an);
       const fit = fitOf(heroId, useLane), ctr = counterOf(an);
       return {
