@@ -17,6 +17,7 @@ final class Vision {
     static final class Result {
         int phase = NONE;
         final int[] allies = new int[5], foes = new int[5];
+        int me; // the user's own hero, when the draft shows it
         int count(int[] a) { int n = 0; for (int x : a) if (x != 0) n++; return n; }
     }
     static final class Text {
@@ -54,7 +55,11 @@ final class Vision {
         portraits.match(px, w, h, true, r.foes, ids);
         portraits.match(px, w, h, false, r.allies, ids);
         dedupe(r);
-        if (r.count(r.foes) + r.count(r.allies) > 0) r.phase = DRAFT;
+        int own = ownSlot(px, w, h);
+        if (own >= 0) r.me = r.allies[own];
+        // One lone hero may be any picture in the menus or the shop. It only counts next to the user's yellow name.
+        int found = r.count(r.foes) + r.count(r.allies);
+        if (found > 1 || found == 1 && own >= 0) r.phase = DRAFT;
         return r;
     }
 
@@ -103,7 +108,8 @@ final class Vision {
         Collections.sort(f, by(2));
         for (float[] a : f) {
             List<float[]> last = rows.isEmpty() ? null : rows.get(rows.size() - 1);
-            if (last != null && a[2] - last.get(0)[2] < h * .04f) last.add(a);
+            // The player name is printed .035 below the hero name. Someone called "nana" must not end up in the row of heroes.
+            if (last != null && a[2] - last.get(0)[2] < h * .022f) last.add(a);
             else { List<float[]> n = new ArrayList<float[]>(); n.add(a); rows.add(n); }
         }
         // The hero list has many full rows. Players nicknamed after heroes add short rows. Neither may decide the result.
@@ -126,6 +132,19 @@ final class Vision {
     }
     private static Comparator<float[]> by(final int k) {
         return new Comparator<float[]>() { @Override public int compare(float[] a, float[] b) { return Float.compare(a[k], b[k]); } };
+    }
+    /** The game prints the user's own name in yellow and everyone else's in white. Slot 0 to 4, or -1. */
+    static int ownSlot(int[] px, int w, int h) {
+        int best = -1, most = 0, second = 0;
+        for (int s = 0; s < 5; s++) {
+            int n = 0, y0 = (int) (h * (.24f + .1593f * s)), y1 = (int) (h * (.275f + .1593f * s));
+            for (int y = y0; y < y1; y++) for (int x = (int) (h * .13f); x < h * .4f; x++) {
+                int p = px[y * w + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                if (r > 150 && g > 130 && b < g * .55f) n++;
+            }
+            if (n > most) { second = most; most = n; best = s; } else if (n > second) second = n;
+        }
+        return most > h * h * .0001f && most > 3 * second ? best : -1;
     }
     private static void dedupe(Result r) {
         Map<Integer, Integer> n = new HashMap<Integer, Integer>();
@@ -219,8 +238,7 @@ final class Vision {
         static final float ASPECT = 1.49f;
         /** Portrait centres in screen heights: distance from the side edge, first row, row step. */
         private static final float[][] CENTRES = {
-            {.10f, .18f, .16f}, {.13f, .18f, .16f}, {.165f, .18f, .16f}, // measured on real draft screens; the wider ones allow for a camera notch
-            {.151f, .159f, .166f}, {.184f, .159f, .166f}, {.216f, .159f, .166f} // cards set in from the edge
+            {.189f, .178f, .1593f}, {.165f, .178f, .1593f}, {.213f, .178f, .1593f} // measured on a phone, December 2026
         };
         // Measured on test images: below these the answer is "don't know".
         static float MIN = .8f, MARGIN = .08f;

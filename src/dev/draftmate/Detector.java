@@ -133,7 +133,7 @@ final class Detector {
         Vision.Result r = vision.scan(px, w, h);
         if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
         boolean sure = r.phase == Vision.LOADING;
-        String now = new JSONObject().put("phase", sure ? "loading" : "draft").put("allies", list(r.allies)).put("foes", list(r.foes)).toString();
+        String now = new JSONObject().put("phase", sure ? "loading" : "draft").put("allies", list(r.allies)).put("foes", list(r.foes)).put("me", r.me).toString();
         // A draft guess must repeat in two scans in a row before it counts.
         if (!sure && !now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
         previous = now;

@@ -37,7 +37,10 @@
       S.ally = (team.length ? team : S.ally).filter(i => i !== S.me);
       S.guess = []; S.no = []; S.sure = true; S.meNew = false;
     } else {
-      if (S.sure) { S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.sure = false; S.match++; } // a new draft began
+      // A new draft clears the last build. One lone hero is not proof enough, it may be a picture in the shop.
+      if (S.sure && !d.me && foes.length + team.length < 2) return false;
+      if (S.sure) { S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.auto = 0; S.sure = false; S.match++; } // a new draft began
+      if (ok([d.me]).length && d.me !== S.auto) { S.me = S.auto = d.me; S.meNew = false; S.ally = S.ally.filter(i => i !== d.me); S.foe = S.foe.filter(i => i !== d.me); const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; }
       const add = foes.filter(i => !S.no.includes(i) && !S.foe.includes(i) && i !== S.me);
       const own = S.foe.filter(i => !S.guess.includes(i)), old = S.foe.filter(i => S.guess.includes(i));
       S.foe = [...own, ...[...old, ...add].slice(-Math.max(0, 5 - own.length) || 99)].slice(0, 5);

@@ -29,9 +29,9 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 - After all ten heroes are confirmed it pauses for 5 minutes. **Look at screen again** restarts it at once.
 - Android asks for screen sharing each time detection starts, and may end it when the phone locks.
 - Pictures are processed in memory on the phone. Nothing is saved or sent.
-- Draft slot positions were measured on two real draft pictures from the Mobile Legends fan wiki (2019 and 2020). A second layout is tried as a fallback.
-- Simulated screens: loading screen 299 of 300 heroes read; draft cards in the real style 150 of 200 found; no wrong hero on either; 2 false matches in 342 empty slots.
-- The two real drafts: 0 of 20 heroes found and no wrong claims. They are blurry, dimmed and use old hero art and skins, so they mainly prove the slot positions. No current real screenshot has been tested.
+- Checked on a screen recording from a real phone (December 2026, match against bots): the loading screen gives all ten heroes in every tested frame, the draft gives the user's own hero, and menus, shop and match give nothing.
+- Enemy picks in a draft could not be checked on a real recording yet, because that mode hides them. Test: the portraits of all 134 heroes, normal and mirrored, placed in the empty enemy slots of the real draft screen: 251 of 268 found, no wrong hero.
+- Simulated loading screens: 299 of 300 heroes read, no wrong hero. 20 real end-of-match screens: nothing detected, as it should be.
 - Skins can hide a hero during the draft. Names need Latin letters (for example English, Indonesian, Spanish).
 
 ## How the setup is chosen
