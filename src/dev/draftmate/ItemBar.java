@@ -25,7 +25,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Slim shopping list over the game, or the changes to the build saved in the game. The player buys or edits; tapping a picture here only ticks it off. */
+/** Slim shopping list over the game, or the changes to the build saved in the game. The player buys or edits. In list mode a tap on a picture ticks it off. */
 final class ItemBar {
     private final Context c;
     private final WindowManager wm;
@@ -34,6 +34,8 @@ final class ItemBar {
     private final TextView next;
     private final LayoutParams lp;
     private final List<String> names = new ArrayList<String>(), keys = new ArrayList<String>(), tabs = new ArrayList<String>(), from = new ArrayList<String>();
+    private boolean known; // the player's real build was read from the shop
+    private final Set<String> own = new HashSet<String>(); // seen on the scoreboard
     private boolean game; // the game buys by itself: show only what to change in the saved build
     private boolean shown;
     private String match = "";
@@ -64,12 +66,16 @@ final class ItemBar {
 
     /** Reads the list the page last calculated. Ticks survive a changed build but not a new match or hero. */
     void load() {
-        names.clear(); keys.clear(); tabs.clear(); from.clear(); game = false;
+        names.clear(); keys.clear(); tabs.clear(); from.clear(); own.clear(); game = false; known = false;
         try {
             JSONObject o = new JSONObject(Data.prefs(c).getString("items", "{}"));
             match = o.optString("match");
             game = o.optBoolean("game") && o.optBoolean("ready");
+            known = o.optBoolean("known");
+            JSONArray w = o.optJSONArray("own");
+            for (int i = 0; w != null && i < w.length(); i++) own.add(w.getString(i));
             if (o.optBoolean("game") && !game) { draw(); return; } // enemies not known yet
+            if (game && !known && Detector.active) { draw(); return; } // do not guess while the real build can be read
             JSONArray a = o.optJSONArray(game ? "swaps" : "items");
             for (int i = 0; a != null && i < a.length(); i++) {
                 JSONObject x = a.getJSONObject(i);
@@ -94,7 +100,7 @@ final class ItemBar {
         icons.removeAllViews();
         Set<String> b = bought(); int first = -1;
         for (int i = 0; i < names.size(); i++) {
-            final String key = keys.get(i); boolean done = b.contains(key);
+            final String key = keys.get(i); boolean done = own.contains(key) || !game && b.contains(key);
             if (!done && first < 0) first = i;
             if (game) {
                 ImageView old = pic(from.get(i));
@@ -109,10 +115,11 @@ final class ItemBar {
             v.setPadding(dp(2), dp(2), dp(2), dp(2));
             if (i == first) { GradientDrawable ring = new GradientDrawable(); ring.setCornerRadius(dp(8)); ring.setStroke(dp(2), 0xffffc14d); v.setBackground(ring); }
             v.setContentDescription(names.get(i) + (done ? ", bought" : ""));
-            v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { toggle(key); } });
+            v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { if (game) openPanel.run(); else toggle(key); } });
             icons.addView(v, new LinearLayout.LayoutParams(dp(36), dp(36)));
         }
-        if (game) next.setText(names.isEmpty() ? "No changes\nUse your saved build" : first < 0 ? "Build is set" : "Swap in the build\nfor " + names.get(first));
+        if (game && !known && Detector.active) next.setText("Open the shop once\nto check your build");
+        else if (game) next.setText(names.isEmpty() ? "Your build fits" : first < 0 ? "Build is set" : "Change in your build\nto " + names.get(first));
         else next.setText(names.isEmpty() ? "" : first < 0 ? "Build complete" : names.get(first) + (tabs.get(first).isEmpty() ? "" : "\n" + tabs.get(first) + " tab"));
     }
 

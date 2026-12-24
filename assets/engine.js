@@ -20,6 +20,16 @@
   // Healers/shielders that the source data does not tag as "sustain".
   const HEAL_EXTRA = new Set(['Angela', 'Floryn', 'Minotaur', 'Alucard', 'Thamuz', 'Masha', 'Carmilla', 'Lolita', 'Mathilda', 'Harith']);
   const BOOTS = /Boots$/;
+  // What enemies bought, by item key as read from the scoreboard. Finished items count 1, parts less.
+  const SEEN = {
+    antiheal: { seahalberd: 1, glowingwand: 1, dominanceice: 1 },
+    armor: { antiquecuirass: 1, bladearmor: 1, chastisepauldron: 1, dominanceice: 1, warriorboots: .4, dreadnaughtarmor: .4, steellegplates: .4, blackiceshield: .4, leatherjerkin: .2 },
+    resist: { athenasshield: 1, radiantarmor: 1, oracle: 1, toughboots: .4, silencerobe: .4, magicresistcloak: .2 },
+    sustain: { haassclaws: 1, oracle: .7, concentratedenergy: .7, bloodyretribution: .4 }
+  };
+  // Own items that are mostly healing: worth much less once enemies cut it.
+  const LIFESTEAL = { "Haas's Claws": 1, 'Concentrated Energy': .7, 'Oracle': .6 };
+  const keyOf = n => n.toLowerCase().replace(/[^a-z0-9]/g, '');
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const has = (a, ...v) => v.some(x => (a || []).includes(x));
 
@@ -48,15 +58,24 @@
     }
 
     /* Enemies that beat your hero count up to 3x, so one hard counter is enough to change the setup. */
-    function analyse(heroId, enemies) {
+    function analyse(heroId, enemies, seen) {
       const need = {}, by = {};
       const threats = enemies.map(id => {
         const d = delta(heroId, id), w = 1 + clamp(-d * 45, -.4, 2), t = traits(byId.get(id));
         for (const k in t) if (t[k]) { need[k] = (need[k] || 0) + t[k] * w; (by[k] = by[k] || []).push({ id, v: t[k] * w }); }
         return { id, delta: d, weight: w };
       }).sort((a, b) => a.delta - b.delta);
-      for (const k in by) by[k].sort((a, b) => b.v - a.v);
-      return { need, by, threats };
+      let antiheal = 0; const cut = [], mag = byId.get(heroId).damage_type === 'magic';
+      enemies.forEach(id => { // items on the scoreboard
+        const l = [...new Set((seen || {})[id] || [])], sum = k => l.reduce((v, i) => v + (SEEN[k][i] || 0), 0);
+        const wall = sum(mag ? 'resist' : 'armor'), life = sum('sustain'), a = sum('antiheal');
+        const add = (k, v) => { need[k] = (need[k] || 0) + v; (by[k] = by[k] || []).push({ id, v }); };
+        if (wall) add('tank', wall * .7);
+        if (life) add('heal', life * .7);
+        if (a) { antiheal = Math.min(1, antiheal + .6 * a); cut.push(id); }
+      });
+      for (const k in by) { const one = new Map(); by[k].forEach(x => one.set(x.id, (one.get(x.id) || 0) + x.v)); by[k] = [...one].map(([id, v]) => ({ id, v })).sort((a, b) => b.v - a.v); }
+      return { need, by, threats, antiheal, cut };
     }
 
     // Diminishing returns: a second anti-heal item is worth far less than the first.
@@ -134,6 +153,35 @@
       return { items, swaps, score: coverage(items, an.need) };
     }
 
+    /* The player's real build, read from the game's shop. Every change must improve one total score, so a build that was already changed is left alone. */
+    function adaptSaved(h, b, saved, an, owned) {
+      const fit = fitOf(h.id, b.lane), flex = new Map();
+      b.flex_items.forEach(f => { const v = an.threats.filter(t => f.trigger && ITEM[f.item] && f.trigger.includes(byId.get(t.id).name)); if (v.length) flex.set(f.item, v); });
+      const worth = i => (BOOTS.test(i) ? .3 : .6) * fit(i) - (fit(i) ? 0 : BOOTS.test(i) ? .3 : .5) + (flex.get(i) || []).reduce((s, t) => s + .5 * t.weight, 0) - 1.2 * an.antiheal * (LIFESTEAL[i] || 0);
+      const total = l => coverage(l, an.need) + l.reduce((s, i) => s + worth(i), 0);
+      const cand = new Set(b.flex_items.map(f => f.item).concat(generic(h, b).map(f => f.item)));
+      if (an.antiheal) (builds.get(h.id) || []).forEach(x => { if (x.lane === b.lane) x.items.forEach(i => { if (!LIFESTEAL[i]) cand.add(i); }); });
+      const has2 = i => owned.includes(keyOf(i)), swaps = [], used = new Set(); let items = saved.slice();
+      for (let round = 0; round < 3 && an.threats.length; round++) {
+        const base = total(items); let best = null;
+        for (const from of items) {
+          if (used.has(from) || has2(from)) continue; // never sell what is already bought
+          if (b.core_items.includes(from) && !(an.antiheal && LIFESTEAL[from])) continue;
+          for (const item of cand) {
+            if (items.includes(item) || used.has(item) || BOOTS.test(item) !== BOOTS.test(from)) continue;
+            const gain = total(items.map(i => i === from ? item : i)) - base;
+            if (gain > .75 && (!best || gain > best.gain)) best = { item, from, gain };
+          }
+        }
+        if (!best) break;
+        items = items.map(i => i === best.from ? best.item : i); used.add(best.from); used.add(best.item);
+        const why = reason(best.item, an), cutBy = an.antiheal && LIFESTEAL[best.from];
+        swaps.push({ item: best.item, replaces: best.from, gain: best.gain, tip: '', text: cutBy ? 'enemies cut your healing' : why ? why.text : '',
+          vs: cutBy ? an.cut.slice(0, 3) : [...new Set([...(flex.get(best.item) || []).map(t => t.id), ...(why ? why.vs : [])])].slice(0, 3) });
+      }
+      return { items, swaps, score: coverage(items, an.need) };
+    }
+
     function runes(h, lane, b, an) {
       const t = b.emblem.talents.slice(), n = an.need, ch = [];
       const burst = (n.physBurst || 0) + (n.magicBurst || 0), tough = has(h.roles, 'Tank', 'Fighter') || h.tags.includes('frontline');
@@ -164,18 +212,22 @@
       const main = byId.get(id).lanes; return l.sort((a, b) => main.includes(b) - main.includes(a));
     }
 
-    /* fixed: always start from the hero's standard build, the one the player saved in the game. */
-    function setup(heroId, lane, enemies, fixed) {
+    /* fixed: always start from the hero's standard build, the one the player saved in the game.
+       real: what was read from the screen: { build: item names from the shop, seen: { enemy id: item keys }, own: item keys }. */
+    function setup(heroId, lane, enemies, fixed, real) {
+      real = real || {};
       const h = byId.get(heroId), all = builds.get(heroId) || [];
       let pool = all.filter(b => b.lane === lane); if (!pool.length) pool = all.filter(b => b.lane === (lanesOf(heroId)[0]));
       if (!pool.length) return null;
-      const useLane = pool[0].lane, an = analyse(heroId, enemies);
-      const ranked = (fixed ? pool.slice(0, 1) : pool).map((b, i) => { const a = adapt(h, b, an, fixed); return { b, a, s: a.score - i * .8 - a.swaps.length * .15 }; }).sort((x, y) => y.s - x.s);
+      const useLane = pool[0].lane, an = analyse(heroId, enemies, real.seen), mine = fixed && real.build && real.build.length > 4 ? real.build : null;
+      const same = x => x.items.filter(i => mine.includes(i)).length;
+      if (mine) pool = pool.slice().sort((x, y) => same(y) - same(x));
+      const ranked = (fixed ? pool.slice(0, 1) : pool).map((b, i) => { const a = mine ? adaptSaved(h, b, mine, an, real.own || []) : adapt(h, b, an, fixed); return { b, a, s: a.score - i * .8 - a.swaps.length * .15 }; }).sort((x, y) => y.s - x.s);
       const { b, a } = ranked[0], r = runes(h, useLane, b, an), sp = spell(h, useLane, b, pool, an);
       const fit = fitOf(heroId, useLane), ctr = counterOf(an);
       return {
         scores: Object.fromEntries(a.items.map(i => [i, { fit: Math.round(100 * fit(i)), counter: enemies.length ? Math.round(100 * ctr(i)) : null }])),
-        notes: Object.fromEntries(a.items.map(i => [i, reason(i, an)])), hero: heroId, lane: useLane, build: b.name, items: a.items, core: b.core_items, swaps: a.swaps,
+        notes: Object.fromEntries(a.items.map(i => [i, reason(i, an)])), hero: heroId, lane: useLane, build: mine ? 'Your build in the game' : b.name, mine: !!mine, items: a.items, core: b.core_items, swaps: a.swaps,
         emblem: b.emblem.name, talents: r.talents, runeChanges: r.changes, spell: sp, threats: an.threats, need: an.need,
         optional: b.flex_items.filter(f => !a.items.includes(f.item))
       };
@@ -203,7 +255,9 @@
       const l = heroes.map(h => ({ id: h.id, d: delta(id, h.id) })).filter(x => x.d).sort((a, b) => a.d - b.d);
       return { weak: l.filter(x => x.d < 0).slice(0, 5), strong: l.filter(x => x.d > 0).reverse().slice(0, 5) };
     }
-    return { heroes, byId, stats, setup, picks, bans, counters, lanesOf, delta, analyse, patch: raw.builds.current_patch, updated: raw.heroes.generated_at };
+    const names = new Map(); // item key -> name
+    builds.forEach(l => l.forEach(b => [...b.items, ...b.flex_items.map(f => f.item)].forEach(i => names.set(keyOf(i), i)))); Object.keys(ITEM).forEach(i => names.set(keyOf(i), i));
+    return { itemName: k => names.get(k) || '', heroes, byId, stats, setup, picks, bans, counters, lanesOf, delta, analyse, patch: raw.builds.current_patch, updated: raw.heroes.generated_at };
   }
   const api = { create, ITEM };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;

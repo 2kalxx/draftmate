@@ -13,11 +13,13 @@ import java.util.*;
  * Text next to draft slots is ignored: players can be nicknamed after heroes.
  */
 final class Vision {
-    static final int NONE = 0, DRAFT = 1, LOADING = 2;
+    static final int NONE = 0, DRAFT = 1, LOADING = 2, SCORE = 3, SHOP = 4;
     static final class Result {
         int phase = NONE;
         final int[] allies = new int[5], foes = new int[5];
         int me; // the user's own hero, when known
+        final List<List<String>> foeItems = new ArrayList<List<String>>(); // scoreboard: per enemy, same order as foes
+        final List<String> own = new ArrayList<String>(), build = new ArrayList<String>(); // items the user has; the build active in the game's shop
         String nick = ""; // the user's player name, read in the draft
         int count(int[] a) { int n = 0; for (int x : a) if (x != 0) n++; return n; }
     }
@@ -32,9 +34,11 @@ final class Vision {
     private final int[] ids;
     private final String[] names;
     private final Portraits portraits;
+    private final Items items;
 
     /** sheet: one row per hero, face left and half body right, each tile 96x96. */
-    Vision(byte[] detModel, byte[] recModel, String charList, int[] ids, String[] names, int[] sheet) throws Exception {
+    Vision(byte[] detModel, byte[] recModel, String charList, int[] ids, String[] names, int[] sheet, int[] itemSheet, String[] itemKeys) throws Exception {
+        items = new Items(itemSheet, itemKeys);
         env = OrtEnvironment.getEnvironment();
         OrtSession.SessionOptions o = new OrtSession.SessionOptions();
         o.setIntraOpNumThreads(2);
@@ -48,9 +52,13 @@ final class Vision {
     }
     void close() { try { det.close(); rec.close(); } catch (Exception e) { /* shutting down */ } }
 
-    Result scan(int[] px, int w, int h) throws Exception {
+    /** beforeMatch: also look for the draft and the loading screen. The scoreboard and shop are recognised by a few pixels first, so checking for them costs nothing. */
+    Result scan(int[] px, int w, int h, boolean beforeMatch) throws Exception {
         Result r = new Result();
         if (w < h * 1.3) return r; // the game is always landscape
+        if (isScore(px, w, h)) { score(px, w, h, r); return r; }
+        if (isShop(px, w, h)) { shop(px, w, h, r); return r; }
+        if (!beforeMatch) return r;
         if (loading(names(px, w, h), px, w, h, r)) { r.phase = LOADING; return r; }
         // Comparing portraits is slow. The user's yellow name says cheaply whether this is a draft at all.
         int own = ownSlot(px, w, h);
@@ -61,6 +69,125 @@ final class Vision {
         r.me = r.allies[own];
         r.phase = DRAFT; // also without a known hero: skins can hide them all
         return r;
+    }
+
+    /* ---------- scoreboard and shop, both anchored to the middle of the screen; measured on a phone, December 2026 ---------- */
+    /** Average colour of a strip given in screen heights from the middle: red, green, blue and the largest spread. */
+    private static float[] strip(int[] px, int w, int h, float x0, float x1, float y0, float y1) {
+        double[] m = new double[3], q = new double[3]; int n = 0;
+        for (int y = (int) (y0 * h); y < y1 * h && y < h; y++) for (int x = Math.max(0, (int) (w / 2f + x0 * h)), e = Math.min(w, (int) (w / 2f + x1 * h)); x < e; x += 2) {
+            int p = px[y * w + x]; n++;
+            for (int c = 0; c < 3; c++) { int v = p >> (16 - 8 * c) & 255; m[c] += v; q[c] += v * v; }
+        }
+        float[] o = new float[4];
+        for (int c = 0; c < 3 && n > 0; c++) { o[c] = (float) (m[c] / n); o[3] = Math.max(o[3], (float) Math.sqrt(Math.max(0, q[c] / n - m[c] / n * m[c] / n))); }
+        return o;
+    }
+    private static boolean isScore(int[] px, int w, int h) {
+        float[] a = strip(px, w, h, -.8f, -.1f, .15f, .158f), b = strip(px, w, h, .1f, .8f, .15f, .158f);
+        return a[2] > a[0] + 50 && a[3] < 20 && b[0] > b[2] + 25 && b[0] > b[1] + 35 && b[3] < 16;
+    }
+    private static boolean isShop(int[] px, int w, int h) {
+        for (float y : new float[]{.866f, .929f}) {
+            float[] a = strip(px, w, h, -.85f, -.68f, y, y + .006f);
+            if (a[3] > 16 || a[2] < 160 || a[2] < a[0] + 90 || a[1] < a[0] + 45 || a[2] < a[1] + 25) return false;
+        }
+        return true;
+    }
+    private static final float ROW = .1281f, NAMES = .3167f, SLOTS = .3511f;
+    private static final float[] SLOT = {.0556f, .131f, .2056f, .281f, .3556f, .43f};
+    private void score(int[] px, int w, int h, Result r) throws Exception {
+        List<Text> t = read(px, w, h, Math.max(0, (int) (w / 2f + .39f * h)), (int) (h * .27f), (int) (h * .3f), (int) (h * .6f));
+        t.addAll(read(px, w, h, Math.max(0, (int) (w / 2f - .69f * h)), (int) (h * .27f), (int) (h * .3f), (int) (h * .6f)));
+        for (Text a : t) {
+            float at = (a.y / h - NAMES) / ROW; int row = Math.round(at), i = hero(a.s);
+            if (i < 0 || row < 0 || row > 4 || Math.abs(at - row) > .11f) continue; // the player name stands .22 rows higher
+            (a.x > w / 2f ? r.foes : r.allies)[row] = ids[i];
+        }
+        if (r.count(r.foes) < 3) return;
+        int own = -1; float best = 0, second = 0; // the user's row is lit up
+        for (int i = 0; i < 5; i++) {
+            float y = SLOTS + ROW * i, b = strip(px, w, h, -.02f, -.006f, y - .045f, y + .03f)[2];
+            if (b > best) { second = best; best = b; own = i; } else if (b > second) second = b;
+        }
+        for (int i = 0; i < 5; i++) {
+            List<String> l = new ArrayList<String>();
+            for (float x : SLOT) { String k = items.find(px, w, h, w / 2f + x * h, (SLOTS + ROW * i) * h); if (k != null) l.add(k); }
+            r.foeItems.add(l);
+        }
+        if (own >= 0 && best > second * 1.25f) {
+            r.me = r.allies[own];
+            for (float x : SLOT) { String k = items.find(px, w, h, w / 2f - x * h, (SLOTS + ROW * own) * h); if (k != null) r.own.add(k); }
+        }
+        r.phase = SCORE;
+    }
+    /** The six named items of the "Recommended" page in the shop's simple mode. */
+    private void shop(int[] px, int w, int h, Result r) throws Exception {
+        List<Text> t = read(px, w, h, Math.max(0, (int) (w / 2f - .49f * h)), (int) (h * .135f), (int) (h * .5f), (int) (h * .5f));
+        Collections.sort(t, new Comparator<Text>() { @Override public int compare(Text a, Text b) { return Float.compare(a.y, b.y); } });
+        StringBuilder[] cell = new StringBuilder[6];
+        for (int i = 0; i < 6; i++) cell[i] = new StringBuilder();
+        for (Text a : t) {
+            int row = Math.max(0, Math.min(2, (int) ((a.y / h - .135f) / .169f))), col = a.x < w / 2f - .2f * h ? 0 : 1;
+            cell[row * 2 + col].append(norm(a.s));
+        }
+        for (StringBuilder c : cell) {
+            String s = c.toString(), k = null;
+            for (String key : items.keys) if (key.length() > 5 && s.contains(norm(key)) && (k == null || key.length() > k.length())) k = key;
+            if (k != null && !r.build.contains(k)) r.build.add(k);
+        }
+        if (r.build.size() >= 5) r.phase = SHOP;
+    }
+    static final class Items {
+        private static final int T = 40, N = 24;
+        private static final float MIN = .8f, MARGIN = .12f;
+        final String[] keys;
+        private final float[][][] all;
+        private static final int[] USE;
+        static { // a disc without the corner where the game draws a badge on blessed boots
+            int[] u = new int[N * N]; int n = 0;
+            for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+                float a = 2f * x / (N - 1) - 1, b = 2f * y / (N - 1) - 1;
+                if (a * a + b * b < .72f && !(a > .15f && b < -.1f)) u[n++] = y * N + x;
+            }
+            USE = Arrays.copyOf(u, n);
+        }
+        Items(int[] sheet, String[] keys) {
+            this.keys = keys; all = new float[keys.length][3][];
+            for (int i = 0; i < keys.length; i++) for (int z = 0; z < 3; z++) { float in = T * .05f * z; all[i][z] = cut(sheet, T, in, i * T + in, T - 2 * in, 0); }
+        }
+        /** Normalised colours of the disc, or null when it is nearly flat: an empty slot. */
+        private static float[] cut(int[] px, int w, float x, float y, float size, float flat) {
+            float[] o = new float[USE.length * 3]; int H = px.length / w; float step = size / N;
+            for (int k = 0; k < USE.length; k++) {
+                float x0 = x + USE[k] % N * step, y0 = y + USE[k] / N * step; int r = 0, g = 0, b = 0;
+                for (int v = 0; v < 2; v++) for (int u = 0; u < 2; u++) {
+                    int p = px[Math.max(0, Math.min(H - 1, (int) (y0 + step * (v + .5f) / 2))) * w + Math.max(0, Math.min(w - 1, (int) (x0 + step * (u + .5f) / 2)))];
+                    r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255;
+                }
+                o[k * 3] = r / 4f; o[k * 3 + 1] = g / 4f; o[k * 3 + 2] = b / 4f;
+            }
+            float s = 0;
+            for (int c = 0; c < 3; c++) {
+                float m = 0; for (int i = c; i < o.length; i += 3) m += o[i]; m /= USE.length;
+                for (int i = c; i < o.length; i += 3) { o[i] -= m; s += o[i] * o[i]; }
+            }
+            if (s / o.length < flat) return null;
+            float f = s < 1e-3f ? 0 : (float) (1 / Math.sqrt(s));
+            for (int i = 0; i < o.length; i++) o[i] *= f;
+            return o;
+        }
+        String find(int[] px, int w, int h, float cx, float cy) {
+            float q = .0285f * h, d = .002f * h; float[] top = new float[keys.length];
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                float[] v = cut(px, w, cx - q + i * d, cy - q + j * d, 2 * q, 250);
+                if (v == null) return null;
+                for (int k = 0; k < keys.length; k++) for (float[] t : all[k]) top[k] = Math.max(top[k], Portraits.dot(v, t));
+            }
+            int a = 0; for (int i = 1; i < top.length; i++) if (top[i] > top[a]) a = i;
+            float b = 0; for (int i = 0; i < top.length; i++) if (i != a) b = Math.max(b, top[i]);
+            return top[a] >= MIN && top[a] - b >= MARGIN ? keys[a] : null;
+        }
     }
 
     /* ---------- names to heroes ---------- */

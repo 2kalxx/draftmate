@@ -47,6 +47,7 @@ final class Detector {
     private volatile boolean closed;
     private long pausedUntil;
     private int again;
+    private long rest; // the scoreboard and shop stay open for a while: read them once, not every second
     private String previous = "", reported = "";
     private int[] pending; // last frame, kept while a guess waits for its second look
     private int pw, ph;
@@ -86,7 +87,7 @@ final class Detector {
         old.close();
         looking = false; pending = null;
     }
-    void lookNow() { work.post(new Runnable() { @Override public void run() { pausedUntil = 0; previous = ""; reported = ""; work.removeCallbacks(tick); tick.run(); } }); }
+    void lookNow() { work.post(new Runnable() { @Override public void run() { pausedUntil = 0; rest = 0; previous = ""; reported = ""; work.removeCallbacks(tick); tick.run(); } }); }
 
     void close() {
         if (closed) return;
@@ -111,7 +112,7 @@ final class Detector {
     private final Runnable tick = new Runnable() { @Override public void run() {
         if (closed) return;
         long t = System.currentTimeMillis();
-        boolean may = t >= pausedUntil && host.mayLook();
+        boolean may = t >= rest && host.mayLook();
         if (!may || !looking) { // throw away frames from before, they may show our own panel
             looking = may; pending = null;
             try (Image old = reader.acquireLatestImage()) { /* discard */ } catch (RuntimeException e) { /* reader is being replaced */ }
@@ -149,13 +150,15 @@ final class Detector {
         if (vision == null) vision = load(c);
         vision.nick = Data.prefs(c).getString("nick", "");
         long t = System.nanoTime();
-        Vision.Result r = vision.scan(px, w, h);
+        Vision.Result r = vision.scan(px, w, h, System.currentTimeMillis() >= pausedUntil);
         looks++;
-        tell((r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies, own hero " + (r.me == 0 ? "not found" : "found"))
+        if (r.phase == Vision.SHOP || r.phase == Vision.SCORE || System.currentTimeMillis() >= pausedUntil) // in a match keep the last useful line
+        tell(r.phase == Vision.SHOP ? "shop with " + r.build.size() + " items" : (r.phase == Vision.SCORE ? "scoreboard" : r.phase == Vision.LOADING ? "loading screen" : r.phase == Vision.DRAFT ? "draft" : "no draft") + (r.phase == Vision.NONE ? "" : " with " + r.count(r.allies) + " allies, " + r.count(r.foes) + " enemies, own hero " + (r.me == 0 ? "not found" : "found"))
             + ". Look " + looks + ", " + (System.nanoTime() - t) / 1000000 + " ms, " + w + "x" + h);
         if (r.phase == Vision.DRAFT && !r.nick.equals(vision.nick)) Data.prefs(c).edit().putString("nick", r.nick).apply(); // stays on the phone
         if (r.phase == Vision.NONE || closed || !host.mayLook()) return;
         boolean sure = r.phase == Vision.LOADING;
+        if (r.phase >= Vision.SCORE) { match(r, px, w, h); return; }
         String now = new JSONObject().put("phase", sure ? "loading" : "draft").put("allies", list(r.allies)).put("foes", list(r.foes)).put("me", r.me).toString();
         // A draft guess must repeat in two scans in a row before it counts.
         if (!sure && !now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
@@ -169,6 +172,25 @@ final class Detector {
         final String json = new JSONObject(now).put("seq", ++seq).toString();
         last = json;
         main.post(new Runnable() { @Override public void run() { if (!closed) host.found(json, n, confirmed); } });
+    }
+    /** Scoreboard or shop. Both fade in, so two looks in a row must agree. */
+    private void match(Vision.Result r, int[] px, int w, int h) throws Exception {
+        final boolean score = r.phase == Vision.SCORE;
+        JSONObject o = new JSONObject().put("phase", score ? "score" : "shop");
+        if (score) {
+            JSONObject items = new JSONObject();
+            for (int i = 0; i < 5; i++) if (r.foes[i] != 0) items.put(String.valueOf(r.foes[i]), new JSONArray(r.foeItems.get(i)));
+            o.put("allies", list(r.allies)).put("foes", list(r.foes)).put("me", r.me).put("items", items).put("own", new JSONArray(r.own));
+        } else o.put("build", new JSONArray(r.build));
+        String now = o.toString();
+        if (!now.equals(previous)) { previous = now; pending = px; pw = w; ph = h; return; }
+        rest = System.currentTimeMillis() + 5000;
+        if (now.equals(reported)) return;
+        reported = now;
+        if (score && r.count(r.foes) == 5) pausedUntil = System.currentTimeMillis() + PAUSE_IN_MATCH; // the match is running
+        last = o.put("seq", ++seq).toString();
+        final String json = last; final int n = score ? r.count(r.foes) : -1;
+        main.post(new Runnable() { @Override public void run() { if (!closed) host.found(json, n, true); } });
     }
     private static JSONArray list(int[] a) { JSONArray j = new JSONArray(); for (int x : a) if (x != 0) j.put(x); return j; }
 
@@ -191,7 +213,11 @@ final class Detector {
         Bitmap b = BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
         int[] sheet = new int[b.getWidth() * b.getHeight()];
         b.getPixels(sheet, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight()); b.recycle();
-        return new Vision(bytes(c, "det.onnx"), bytes(c, "rec.onnx"), new String(bytes(c, "chars.txt"), "UTF-8"), ids, names, sheet);
+        byte[] ij = bytes(c, "items.jpg");
+        Bitmap ib = BitmapFactory.decodeByteArray(ij, 0, ij.length, o);
+        int[] items = new int[ib.getWidth() * ib.getHeight()];
+        ib.getPixels(items, 0, ib.getWidth(), 0, 0, ib.getWidth(), ib.getHeight()); ib.recycle();
+        return new Vision(bytes(c, "det.onnx"), bytes(c, "rec.onnx"), new String(bytes(c, "chars.txt"), "UTF-8"), ids, names, sheet, items, new String(bytes(c, "items.txt"), "UTF-8").trim().split("\\s+"));
     }
     private static byte[] bytes(Context c, String name) throws Exception {
         try (InputStream in = c.getAssets().open("vision/" + name)) {

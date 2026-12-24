@@ -5,7 +5,7 @@
   const LANES = [['gold', 'Gold'], ['exp', 'EXP'], ['mid', 'Mid'], ['jungle', 'Jungle'], ['roam', 'Roam']];
   const app = document.getElementById('app');
   const blank = () => ({ me: 0, lane: 'gold', ally: [], foe: [], ban: [], fav: [], tab: OVERLAY ? 'setup' : 'home', look: 0, favOnly: false,
-    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0, game: true });
+    guess: [], no: [], seq: 0, sure: false, meNew: false, match: 0, game: true, saved: {}, seen: {}, own: [] });
   let E, S = blank(), picker = null;
 
   // All text goes through textContent: downloaded data can never become markup.
@@ -30,18 +30,24 @@
   function merge(d) {
     if (!d || !d.seq || d.seq === S.seq) return false;
     S.seq = d.seq;
-    const ok = a => a.filter(i => E.byId.has(i)), foes = ok(d.foes), team = ok(d.allies);
-    if (d.phase === 'loading') {
-      if (S.sure && foes.length > 2 && foes.filter(i => S.foe.includes(i)).length < 3) { S.match++; S.ban = []; S.foe = []; S.ally = []; } // another match whose draft was not seen
+    const ok = a => (a || []).filter(i => E.byId.has(i)), foes = ok(d.foes), team = ok(d.allies);
+    if (d.phase === 'shop') { // the build that is active in the game right now
+      const l = (d.build || []).map(E.itemName).filter(Boolean);
+      if (!S.me || l.length < 5 || l.length < d.build.length) return false;
+      S.saved = { ...S.saved, [S.me]: l }; return true;
+    }
+    if (d.phase === 'loading' || d.phase === 'score') {
+      if (S.sure && foes.length > 2 && foes.filter(i => S.foe.includes(i)).length < 3) { S.match++; S.ban = []; S.foe = []; S.ally = []; S.seen = {}; S.own = []; } // another match whose draft was not seen
       S.foe = [...foes, ...S.foe.filter(i => !foes.includes(i) && !team.includes(i))].slice(0, foes.length >= 5 ? foes.length : 5);
       if (ok([d.me]).length) { if (S.me !== d.me) { S.me = d.me; const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; } }
       else if (team.length === 5 && !team.includes(S.me)) S.me = 0;
+      if (d.phase === 'score') { S.seen = { ...S.seen, ...d.items }; if (d.own && d.own.length) S.own = d.own; }
       S.ally = (team.length ? team : S.ally).filter(i => i !== S.me);
       S.guess = []; S.no = []; S.sure = true; S.meNew = false;
     } else {
       // A new draft clears the last build. One lone hero is not proof enough, it may be a picture in the shop.
       if (S.sure && !d.me && foes.length + team.length < 2) return false;
-      if (S.sure) { S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.auto = 0; S.sure = false; S.match++; } // a new draft began
+      if (S.sure) { S.seen = {}; S.own = []; S.foe = []; S.ally = []; S.ban = []; S.no = []; S.guess = []; if (!S.meNew) S.me = 0; S.auto = 0; S.sure = false; S.match++; } // a new draft began
       if (ok([d.me]).length && d.me !== S.auto) { S.me = S.auto = d.me; S.meNew = false; S.ally = S.ally.filter(i => i !== d.me); S.foe = S.foe.filter(i => i !== d.me); const l = E.lanesOf(d.me); if (!l.includes(S.lane)) S.lane = l[0]; }
       const add = foes.filter(i => !S.no.includes(i) && !S.foe.includes(i) && i !== S.me);
       const own = S.foe.filter(i => !S.guess.includes(i)), old = S.foe.filter(i => S.guess.includes(i));
@@ -98,23 +104,24 @@
       el('div', 'lab', 'Enemies'), slots('foe', 5, 'foe'), el('div', 'lab', 'Allies'), slots('ally', 4, 'me'),
       N ? btn('act wide', () => N.detect(), JSON.parse(N.status()).detect ? 'Look at screen again' : 'Detect picks from screen') : null,
       N ? btn('act wide', () => { N.toggleBar(); render(); }, JSON.parse(N.status()).bar ? 'Item bar: on' : 'Item bar: off') : null,
-      el('div', 'lab', ''), el('div', 'row', btn('act', () => open('ban'), `Bans ${S.ban.length}`), btn('act', () => { S.me = 0; S.ally = []; S.foe = []; S.ban = []; S.guess = []; S.no = []; S.sure = false; S.match++; S.tab = 'pick'; go(); }, 'New draft')));
+      el('div', 'lab', ''), el('div', 'row', btn('act', () => open('ban'), `Bans ${S.ban.length}`), btn('act', () => { S.me = 0; S.ally = []; S.foe = []; S.ban = []; S.guess = []; S.no = []; S.seen = {}; S.own = []; S.sure = false; S.match++; S.tab = 'pick'; go(); }, 'New draft')));
   }
 
   /* ---------- result views ---------- */
   const itemKey = n => n.toLowerCase().replace(/[^a-z0-9]/g, '');
   function itemPic(n) { const i = new Image(); i.className = 'ip'; i.alt = ''; i.onerror = () => i.remove(); i.src = 'items/' + itemKey(n) + '.webp'; return i; }
   const tabOf = n => (window.ITEM_TABS || {})[itemKey(n)] || '';
+  const real = () => ({ build: S.saved[S.me], seen: S.seen, own: S.own });
   /* The shopping list for the bar over the game. */
   function sendItems() {
     if (!N || !N.items) return;
-    const s = S.me ? E.setup(S.me, S.lane, S.foe, S.game) : null, it = n => ({ name: n, key: itemKey(n), tab: tabOf(n) });
-    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, items: s ? s.items.map(it) : [],
+    const s = S.me ? E.setup(S.me, S.lane, S.foe, S.game, real()) : null, it = n => ({ name: n, key: itemKey(n), tab: tabOf(n) });
+    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, known: !!(s && s.mine), own: S.own, items: s ? s.items.map(it) : [],
       swaps: s ? s.swaps.map(x => ({ from: x.replaces, fromKey: itemKey(x.replaces), ...it(x.item) })) : [] }));
   }
   function setupBody(s, foes) {
     const fresh = new Map(s.swaps.map(x => [x.item, x]));
-    const out = [el('h2', '', s.build), el('div', 'dim', foes.length ? 'Adjusted for ' + foes.map(name).join(', ') : 'Standard setup. Add enemies and it adjusts to them.'),
+    const bought = foes.filter(i => (S.seen[i] || []).length), out = [el('h2', '', s.build), el('div', 'dim', foes.length ? 'Adjusted for ' + foes.map(name).join(', ') : 'Standard setup. Add enemies and it adjusts to them.'),
       el('h3', '', 'Items, in buying order'),
       el('div', 'dim hint', `Fit: how often ${name(s.hero)}'s recommended builds use it.` + (foes.length ? ' Counter: strength against these enemies, 100 = best counter item in the game.' : '')),
       el('div', 'items', s.items.map((it, i) => { const c = fresh.get(it), w = s.notes[it];
@@ -128,6 +135,7 @@
       el('div', 'kv', el('div', 'it' + (s.spell.from ? ' new' : ''), el('div', '', el('b', '', s.spell.name), s.spell.from ? el('small', 'w', s.spell.text, minis(s.spell.vs)) : null, s.spell.from ? el('small', '', 'instead of ' + s.spell.from) : null)))];
     const bad = s.threats.filter(t => t.delta < 0);
     if (bad.length) out.push(el('h3', '', 'Dangerous for you'), ...bad.map(t => heroLine(t.id, 'Your win rate against this hero', pct(t.delta), 'r')));
+    if (bought.length && s.hero === S.me) out.push(el('h3', '', 'Enemy items, from the scoreboard'), ...bought.map(i => el('div', 'li', el('span', 'slot', avatar(i)), el('div', 't', el('b', '', name(i))), el('div', 'row', S.seen[i].map(k => itemPic(k))))));
     if (s.optional.length) out.push(el('h3', '', 'If the match changes'), ...s.optional.map(f => el('div', 'li', el('div', 't', el('b', '', f.item), el('small', '', f.trigger)))));
     return out;
   }
@@ -139,10 +147,11 @@
       if (!S.me && S.ally.length) return [el('h2', '', 'Which hero are you?'), el('div', 'dim', 'Your team was detected. Tap your hero to get the setup.'),
         ...S.ally.map(i => heroLine(i, H(i).roles.join(', '), 'This is me', 'g', () => { S.me = i; S.ally = S.ally.filter(x => x !== i); S.guess = S.guess.filter(x => x !== i); S.meNew = !S.sure; const l = E.lanesOf(i); if (!l.includes(S.lane)) S.lane = l[0]; go(); })), btn('act', () => open('me'), 'Another hero')];
       if (!S.me) return [el('h2', '', 'Choose your hero'), el('p', 'dim', 'Then add each enemy as they lock in. Items, emblem, talents and spell adjust after every pick.'), btn('pri', () => open('me'), 'Choose hero')];
-      const s = E.setup(S.me, S.lane, S.foe, S.game), chip = (v, t) => btn('chip' + (!!S.game === v ? ' on' : ''), () => { S.game = v; go(); }, t);
+      const s = E.setup(S.me, S.lane, S.foe, S.game, real()), chip = (v, t) => btn('chip' + (!!S.game === v ? ' on' : ''), () => { S.game = v; go(); }, t);
       const mode = [el('div', 'row', chip(true, 'The game buys for me'), chip(false, 'I buy myself'))];
       if (S.game) mode.push(el('div', 'it change', el('div', '',
-        el('b', '', !S.foe.length ? 'Save this build in the game' : s.swaps.length ? `Change ${s.swaps.length} item${s.swaps.length > 1 ? 's' : ''} in the build you saved` : 'No changes, your saved build fits'),
+        el('b', '', !S.foe.length ? 'Save this build in the game' : s.swaps.length ? `Change ${s.swaps.length} item${s.swaps.length > 1 ? 's' : ''} in your build` : 'No changes, your build fits'),
+        el('small', '', s.mine ? 'Compared with your build, read from the shop.' : 'Open the shop in the match once (Recommended page) so DraftMate can read your real build. Until then this assumes the standard build.'),
         !S.foe.length ? el('small', '', 'Save these six items in this order for ' + name(S.me) + '. In each match you only change what is shown here.')
           : s.swaps.map(x => el('div', 'row', itemPic(x.replaces), el('span', '', x.replaces + ' \u2192 '), itemPic(x.item), el('b', '', x.item))))));
       return [...mode, ...setupBody(s, S.foe)]; },
