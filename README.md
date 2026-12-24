@@ -16,7 +16,8 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 - Item pictures and shop tabs come from other projects' data and may differ from the current patch.
 
 ## Updates
-- **Update now** refreshes hero data and installs a newer app version. **Update automatically** does the same on Wi-Fi, never during a match. With the background helper this needs usage access; otherwise it happens when you open DraftMate.
+- **Update now** refreshes hero data and installs a newer app version.
+- **Update automatically** checks every time Mobile Legends starts (needs usage access) and installs on Wi-Fi within the first 90 seconds, before pick detection begins. If that is too slow it tries again after the game. A version you decline is not offered again; **Update now** still installs it.
 - Android asks for permission to install, and to confirm at least the first update. Later ones may install without asking (Android 12 or newer).
 - App updates are read from `github.com/2kalxx/draftmate` (branch `main`, files `update.json` and `DraftMate.apk`). The repository must be public. Until it exists the app says that no update has been published.
 - To publish: raise the version in `AndroidManifest.xml`, run `./build.sh`, then `./release.sh <repository folder>`, commit and push.

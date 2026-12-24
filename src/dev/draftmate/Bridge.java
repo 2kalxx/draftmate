@@ -45,7 +45,7 @@ final class Bridge {
     static void startService(Context c) { c.startForegroundService(new Intent(c, OverlayService.class)); }
 
     @JavascriptInterface public String status() {
-        return "{\"overlay\":" + Settings.canDrawOverlays(c) + ",\"usage\":" + usage(c) + ",\"running\":" + OverlayService.running + ",\"detect\":" + Detector.active + ",\"bar\":" + ItemBar.enabled(c) + ",\"autoDetect\":" + OverlayService.autoDetect(c) + ",\"battery\":" + battery() + ",\"auto\":" + Updater.auto(c) + ",\"version\":\"" + Updater.self(c).versionName + "\"}";
+        return "{\"overlay\":" + Settings.canDrawOverlays(c) + ",\"usage\":" + usage(c) + ",\"running\":" + OverlayService.running + ",\"detect\":" + Detector.active + ",\"bar\":" + ItemBar.enabled(c) + ",\"autoDetect\":" + OverlayService.autoDetect(c) + ",\"battery\":" + battery() + ",\"install\":" + Updater.mayInstall(c) + ",\"auto\":" + Updater.auto(c) + ",\"version\":\"" + Updater.self(c).versionName + "\"}";
     }
     @JavascriptInterface public String data(String name) {
         try { return Data.read(c, name); } catch (Exception e) { return ""; }
@@ -110,6 +110,7 @@ final class Bridge {
         } }).start();
     }
     private void toast2(final String t) { main.post(new Runnable() { @Override public void run() { toast(t); } }); }
+    @JavascriptInterface public void askInstall() { settings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, true); }
     @JavascriptInterface public void toggleAuto() { Data.prefs(c).edit().putBoolean("autoUpdate", !Updater.auto(c)).commit(); }
     private void toast(String t) { Toast.makeText(c.getApplicationContext(), t, Toast.LENGTH_LONG).show(); }
 }

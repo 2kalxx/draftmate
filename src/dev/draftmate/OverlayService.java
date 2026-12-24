@@ -38,7 +38,8 @@ public final class OverlayService extends Service implements Detector.Host {
     private WebView panel;
     private LayoutParams bubbleLp;
     private boolean bubbleOn, stale;
-    private volatile boolean panelOn, gameOpen, follow;
+    private volatile boolean panelOn, gameOpen, follow, updating;
+    private final GameClock clock = new GameClock();
     private volatile long panelClosed, gameSeen = System.currentTimeMillis();
     private Detector detector;
     private boolean asked; // screen sharing was already offered in this game session
@@ -123,6 +124,15 @@ public final class OverlayService extends Service implements Detector.Host {
         } }).start();
     }
 
+    /** The game was just opened: install a waiting update before anything else, because installing restarts the helper. */
+    private void updateAtStart(final long deadline) {
+        if (!Updater.ready(this)) return;
+        updating = true;
+        new Thread(new Runnable() { @Override public void run() {
+            try { Updater.atGameStart(getApplicationContext(), deadline); } finally { updating = false; }
+        } }).start();
+    }
+
     /** With usage access the button follows the game; without it the button simply stays visible. */
     private void watch() {
         follow = Bridge.usage(this);
@@ -133,10 +143,10 @@ public final class OverlayService extends Service implements Detector.Host {
         UsageEvents.Event e = new UsageEvents.Event();
         while (ev != null && ev.hasNextEvent()) {
             ev.getNextEvent(e);
-            if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) { gameOpen = isGame(e.getPackageName()); lastEvent = e.getTimeStamp() + 1; }
+            if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) { clock.front(isGame(e.getPackageName()), e.getTimeStamp()); gameOpen = clock.open; lastEvent = e.getTimeStamp() + 1; }
         }
         if (now - gameSeen > 5 * 60_000L) asked = false; // the game was closed for a while: a new session
-        if (gameOpen) { gameSeen = now; offerDetection(); }
+        if (gameOpen) { gameSeen = now; if (clock.justStarted(now)) updateAtStart(clock.deadline()); offerDetection(); }
         if (!gameOpen && panelOn) hidePanel();
         showBubble(gameOpen && !panelOn);
     }
@@ -147,6 +157,7 @@ public final class OverlayService extends Service implements Detector.Host {
 
     /** Opens Android's screen sharing question once when the game starts. Only the user can answer it. */
     private void offerDetection() {
+        if (updating || Updater.installing()) return; // two questions at once would cover each other
         if (asked || detector != null || panelOn || !autoDetect(this) || locked()) return;
         asked = true;
         try { startActivity(new Intent(this, CaptureActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }

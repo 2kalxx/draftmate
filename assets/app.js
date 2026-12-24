@@ -162,7 +162,8 @@
         el('div', 'step', el('div', '', el('b', '', 'Background helper'), el('small', '', st.running ? 'Running. It waits for Mobile Legends and also starts after a reboot.' : 'Stopped. Start it once and it stays on.')),
           btn(st.running ? 'act' : 'pri', () => { st.running ? N.stop() : N.start(); setTimeout(render, 500); }, st.running ? 'Stop' : 'Start')),
         el('div', 'step', el('div', '', el('b', '', 'Updates'), el('small', '', `DraftMate ${st.version}. Game patch ${E.patch}, ${E.heroes.length} heroes, data from ${E.updated.slice(0, 10)}.`)), btn('pri', () => N.sync(), 'Update now')),
-        el('div', 'step', el('div', '', el('b', '', 'Update automatically'), el('small', '', 'Installs new app versions on Wi-Fi, never during a match. Android may ask you to confirm. Hero data always refreshes.')), btn(st.auto ? 'pri' : 'act', () => { N.toggleAuto(); render(); }, st.auto ? 'On' : 'Off')),
+        el('div', 'step', el('div', '', el('b', '', 'Update automatically'), el('small', '', st.auto && !st.install ? 'Needs your permission to install updates.' : 'Checks each time Mobile Legends starts and installs new versions on Wi-Fi, never during a match. Android may ask you to confirm.')),
+          st.auto && !st.install ? btn('pri', () => N.askInstall(), 'Allow') : btn(st.auto ? 'pri' : 'act', () => { N.toggleAuto(); render(); }, st.auto ? 'On' : 'Off')),
         el('p', 'dim', 'You confirm items, emblem and spell in the game yourself. Mobile Legends has no official way for other apps to set them. Unofficial, not affiliated with Moonton.')];
     }
   };
