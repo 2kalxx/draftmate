@@ -123,7 +123,7 @@
   function sendItems() {
     if (!N || !N.items) return;
     const s = S.me ? E.setup(S.me, S.lane, S.foe, S.game, real()) : null, it = n => ({ name: n, key: itemKey(n), tab: tabOf(n) });
-    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, known: !!(s && s.mine), part: S.part.length > 0, own: S.own, items: s ? s.items.map(it) : [],
+    N.items(JSON.stringify({ match: S.match + '-' + S.me, game: !!S.game, ready: S.foe.length > 0, known: !!(s && s.mine), part: S.part.length, own: S.own, items: s ? s.items.map(it) : [],
       swaps: s ? s.swaps.map(x => ({ from: x.replaces, fromKey: itemKey(x.replaces), ...it(x.item) })) : [] }));
   }
   function setupBody(s, foes) {

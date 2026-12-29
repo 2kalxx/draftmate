@@ -52,7 +52,7 @@ final class Bridge {
     }
     @JavascriptInterface public void items(String json) {
         if (json.equals(Data.prefs(c).getString("items", ""))) return;
-        Data.prefs(c).edit().putString("items", json).apply();
+        Data.prefs(c).edit().putString("items", json).putLong("itemsAt", System.currentTimeMillis()).apply();
         OverlayService.itemsChanged();
     }
     @JavascriptInterface public void toggleBar() { Data.prefs(c).edit().putBoolean("bar", !ItemBar.enabled(c)).commit(); }

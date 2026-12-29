@@ -34,11 +34,13 @@ final class ItemBar {
     private final TextView next;
     private final LayoutParams lp;
     private final List<String> names = new ArrayList<String>(), keys = new ArrayList<String>(), tabs = new ArrayList<String>(), from = new ArrayList<String>();
-    private boolean part; // only some of the build was visible
+    private int part; // build items read so far, 0 = none or all
+    private final Runnable fade = new Runnable() { @Override public void run() { draw(); } };
     private boolean known; // the player's real build was read from the shop
     private final Set<String> own = new HashSet<String>(); // seen on the scoreboard
     private boolean game; // the game buys by itself: show only what to change in the saved build
     private boolean shown;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private String match = "";
 
     ItemBar(Context c, WindowManager wm, Runnable openPanel) {
@@ -67,12 +69,12 @@ final class ItemBar {
 
     /** Reads the list the page last calculated. Ticks survive a changed build but not a new match or hero. */
     void load() {
-        names.clear(); keys.clear(); tabs.clear(); from.clear(); own.clear(); game = false; known = false; part = false;
+        names.clear(); keys.clear(); tabs.clear(); from.clear(); own.clear(); game = false; known = false; part = 0;
         try {
             JSONObject o = new JSONObject(Data.prefs(c).getString("items", "{}"));
             match = o.optString("match");
             game = o.optBoolean("game") && o.optBoolean("ready");
-            known = o.optBoolean("known"); part = o.optBoolean("part");
+            known = o.optBoolean("known"); part = o.optInt("part");
             JSONArray w = o.optJSONArray("own");
             for (int i = 0; w != null && i < w.length(); i++) own.add(w.getString(i));
             if (o.optBoolean("game") && !game) { draw(); return; } // enemies not known yet
@@ -99,6 +101,9 @@ final class ItemBar {
 
     private void draw() {
         icons.removeAllViews();
+        boolean hint = game && !known && Detector.active; long left = hint ? GameClock.hintLeft(part > 0, Data.prefs(c).getLong("itemsAt", 0), System.currentTimeMillis()) : 0;
+        main.removeCallbacks(fade); if (left > 0) main.postDelayed(fade, left);
+        view.setVisibility(hint && left == 0 ? View.GONE : View.VISIBLE); // a hint must not stay for the whole match
         Set<String> b = bought(); int first = -1;
         for (int i = 0; i < names.size(); i++) {
             final String key = keys.get(i); boolean done = own.contains(key) || !game && b.contains(key);
@@ -119,7 +124,7 @@ final class ItemBar {
             v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { if (game) openPanel.run(); else toggle(key); } });
             icons.addView(v, new LinearLayout.LayoutParams(dp(36), dp(36)));
         }
-        if (game && !known && Detector.active) next.setText(part ? "Scroll up in the shop\nto read all 6 items" : "Open the shop once\nto check your build");
+        if (hint) next.setText(part > 0 ? "Read " + part + " of 6 items:\nscroll up in the shop" : "Open the shop once\nto check your build");
         else if (game) next.setText(names.isEmpty() ? "Your build fits" : first < 0 ? "Build is set" : "Change in your build\nto " + names.get(first));
         else next.setText(names.isEmpty() ? "" : first < 0 ? "Build complete" : names.get(first) + (tabs.get(first).isEmpty() ? "" : "\n" + tabs.get(first) + " tab"));
     }

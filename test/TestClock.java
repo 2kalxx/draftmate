@@ -9,6 +9,8 @@ public class TestClock {
         c.front(true, t + 12 * m); is(!c.justStarted(t + 12 * m + 1000), "short trip during a match");
         c.front(false, t + 20 * m); c.front(false, t + 21 * m); c.front(true, t + 26 * m); is(c.justStarted(t + 26 * m + 1000), "new session");
         GameClock r = new GameClock(); r.front(true, t); is(!r.justStarted(t + 8 * m), "helper restarted mid-match");
+        is(GameClock.hintLeft(true, t, t) == 15_000 && GameClock.hintLeft(true, t, t + 15_000) == 0, "partly read shop: short hint");
+        is(GameClock.hintLeft(false, t, t + m) == 2 * m && GameClock.hintLeft(false, t, t + 20 * m) == 0 && GameClock.hintLeft(false, 0, t) == 0, "hint gone later and after a restart");
         System.out.println("game start rules OK");
     }
 }

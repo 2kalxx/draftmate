@@ -20,4 +20,6 @@ final class GameClock {
     }
     /** Updates may still be installed until this time: the game is loading and no match can be running yet. */
     long deadline() { return started + WINDOW; }
+    /** How long a "check the shop" hint may still stay on screen: it must not cover the whole match. part: some items were already read. */
+    static long hintLeft(boolean part, long since, long now) { return now < since ? 0 : Math.max(0, since + (part ? 15_000L : 3 * 60_000L) - now); }
 }

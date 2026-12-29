@@ -18,6 +18,7 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 ## Builds
 - **The game buys for me** (default): save the hero's six items in the game once. In each match the bar shows only which items to change in that build, usually one or two, and nothing else moves. Meant for the game's own automatic buying.
 - Open the shop once in a match (Recommended page): DraftMate reads the build that is really active and compares with that. After you change it, open the shop again and the change disappears from the bar.
+- Hints about the shop disappear by themselves: after 15 seconds when part of the list was read, otherwise after 3 minutes.
 - Open the scoreboard at any time: enemy heroes and their items are read. Anti-heal, armor, magic defense and lifesteal change the advice, and items you already own are never replaced.
 - **I buy myself**: the bar is a shopping list in buying order.
 - DraftMate never taps in the game.
