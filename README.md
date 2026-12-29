@@ -3,6 +3,7 @@
 Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button opens a panel over the game. Android 8 or newer.
 
 ## Install
+0. Coming from version 1.13 or older: uninstall that one first. Version 1.14 has a new signing key, so Android will not install it over the old app.
 1. Copy `DraftMate.apk` to the phone, open it and allow installs from that app.
 2. In DraftMate, allow **Show over other apps**. If Android greys it out: App info > menu > **Allow restricted settings**, then try again.
 3. Allow **Start with Mobile Legends** (usage access) and **Keep running in the background**.
@@ -28,8 +29,9 @@ Unofficial Android draft helper for Mobile Legends: Bang Bang. A floating button
 - **Update automatically** checks every time Mobile Legends starts (needs usage access) and installs on Wi-Fi within the first 90 seconds, before pick detection begins. If that is too slow it tries again after the game. A version you decline is not offered again; **Update now** still installs it.
 - Android asks for permission to install, and to confirm at least the first update. Later ones may install without asking (Android 12 or newer).
 - App updates are read from `github.com/2kalxx/draftmate` (branch `main`, files `update.json` and `DraftMate.apk`). The repository must be public. Until it exists the app says that no update has been published.
-- To publish: raise the version in `AndroidManifest.xml`, run `./build.sh`, then `./release.sh <repository folder>`, commit and push.
-- Every download is checked against its checksum, and Android rejects files not signed with the same `signing.jks`.
+- To publish: raise the version in `AndroidManifest.xml`, run `KS_PASS_FILE=<password file> ./build.sh`, then `./release.sh <repository folder>`, commit and push.
+- Every download is checked against its checksum, and Android rejects files not signed with the same key. The key is in `keystore.enc`, locked with a password that only the owner has.
+- `update.json` stays at 1.13 until the version after 1.14, so that old apps do not try to install a file they must refuse.
 
 ## Automatic detection
 - **Draft:** portraits beside the draft are matched to hero pictures. These are guesses: yellow button, yellow ring. Tap a wrong one to remove it.
